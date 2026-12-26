@@ -232,6 +232,12 @@ const server = http.createServer(async (req, res) => {
       assert.equal(await devicePage.locator('#app > aside nav button[data-view="home"]').getAttribute('aria-current'),'page');
       assert.ok(await devicePage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'No page overflow on '+device.name);
       assert.ok(await devicePage.locator('.homeShortcuts button').count()>0,'Home exposes available destinations');
+      assert.ok(await devicePage.evaluate(()=>{
+        const bounds=el=>el.getBoundingClientRect();
+        const host=bounds(document.querySelector('#content'));
+        return [...document.querySelectorAll('.homeShortcuts button,.hx3HeroActions button,.hx3Search button,.hx3SectionHead')]
+          .every(el=>{const r=bounds(el);return r.left>=host.left-2&&r.right<=host.right+2});
+      }),'Home controls fit inside the content area on '+device.name);
       const name=device.name+'-'+device.width+'x'+device.height;
       if(screenshotDir)await devicePage.screenshot({path:path.join(screenshotDir,name+'-home.png')});
       await devicePage.evaluate(()=>show('live'));

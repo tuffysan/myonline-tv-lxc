@@ -271,3 +271,38 @@ html.isTV .unifiedVideoPlayer .mediaSeekBar{height:28px}
   html.isMobile .homeShortcuts .homeShortcut{font-size:.72rem!important}
   html.isMobile .compactSearchButton{min-width:40px!important}
 }
+
+/* Contain horizontal rails without letting their intrinsic size stretch the
+   page grid. Keep non-rail controls entirely inside the available viewport. */
+.homeExperience3{grid-template-columns:minmax(0,1fr);width:100%;max-width:100%}
+.homeExperience3>.hx3Hero,.homeExperience3>.hx3Section,.homeExperience3>.homeShortcuts{min-width:0;max-width:100%}
+.homeExperience3 .hx3Rail{min-width:0;max-width:100%}
+.homeExperience3 .hx3HeroContent{max-width:100%;min-width:0}
+.homeExperience3 .hx3HeroActions,.homeExperience3 .hx3Search{min-width:0;max-width:100%}
+.homeExperience3 .hx3HeroActions button{min-width:0;white-space:normal}
+.homeExperience3 .hx3Hero p{overflow-wrap:anywhere;white-space:normal}
+.homeExperience3 .hx3SectionHead>*{min-width:0}
+.homeExperience3 .hx3SectionHead .homeSectionActions{max-width:100%}
+.homeShortcuts button{width:100%;max-width:100%;cursor:pointer}
+.liveToolbar,.guide353Toolbar{flex-wrap:wrap!important;overflow:visible!important}
+.liveToolbar select,.liveToolbar input{flex:1 1 152px;min-width:140px}
+.liveToolbar .btn,.guide353Toolbar .btn{flex-shrink:0;white-space:normal}
+.guide353Toolbar #guideNow[hidden]{display:none!important}
+.guide353Toolbar select{min-width:min(160px,100%);flex:1 1 160px}
+html.isMobile .homeExperience3>.hx3Hero{margin-inline:0;border-radius:16px}
+html.isMobile .homeExperience3 .hx3HeroContent{padding:18px 14px}
+html.isMobile .homeExperience3 .hx3Search input{flex:1 1 0;min-width:0;width:0}
+html.isMobile .homeExperience3 .hx3Search button{flex:0 0 auto;min-height:44px}
+html.isMobile .homeExperience3 .hx3HeroActions button{flex:1 1 0}
+html.isMobile .homeExperience3 .hx3SectionHead{justify-content:flex-start}
+html.isMobile .homeExperience3 .homeSectionActions{width:100%;justify-content:space-between}
+html.isMobile .guide353Toolbar{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:stretch}
+html.isMobile .guide353Toolbar #provider{grid-column:1/-1;width:100%;min-width:0}
+html.isMobile .guide353Toolbar .btn{min-width:0;width:100%;min-height:44px;padding:8px 4px;overflow-wrap:anywhere}
+html.isMobile .mobile371PlayerStage .livePrimaryActions{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible!important;gap:8px}
+html.isMobile .mobile371PlayerStage .livePrimaryActions button{width:100%;min-width:0!important;white-space:normal}
+html.isMobile .mobile371PlayerStage:not(.hasLiveVideo) #liveDetails{display:none!important}
+@media(min-width:720px) and (max-width:900px) and (orientation:portrait){
+  html.isTablet:not(.isTV) main header .desktop363HeaderSearch{display:none!important}
+  html.isTablet:not(.isTV) .liveChannelPane{display:flex!important;min-height:0;height:auto!important}
+}

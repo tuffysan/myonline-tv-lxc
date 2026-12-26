@@ -83,6 +83,7 @@ renderGuide=function(start,hours){
   if(mode!=='mobile'&&mode!=='tablet')return;
   $('.guideHeader').insertAdjacentHTML('beforeend',mobileGuideControls());
   if(mobileGuideLayout==='timeline')return;
+  $('#guideNow').hidden=true;
   const timeline=$('.timelineWrap'),list=document.createElement('div');list.className='mobileGuideList';
   const filter=document.createElement('div');filter.className='guideListFilter';
   filter.innerHTML='<label for="guideChannelSearch">Find a channel</label><input id="guideChannelSearch" type="search" placeholder="Search channels"><span class="muted" role="status" id="guideListCount"></span>';
@@ -141,7 +142,9 @@ renderMobile371Channels=function(){
     frame=requestAnimationFrame(()=>{
       frame=0;
       if(!anchor.isConnected){cleanup();return}
-      stage.classList.toggle('isMini',anchor.getBoundingClientRect().top<0&&!!stage.querySelector('video')&&!document.fullscreenElement);
+      const hasVideo=!!stage.querySelector('video');
+      stage.classList.toggle('hasLiveVideo',hasVideo);
+      stage.classList.toggle('isMini',anchor.getBoundingClientRect().top<0&&hasVideo&&!document.fullscreenElement);
     });
   };
   const observer=new IntersectionObserver(refresh);
