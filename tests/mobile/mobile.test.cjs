@@ -232,18 +232,17 @@ const server = http.createServer(async (req, res) => {
       assert.equal(await devicePage.locator('#app > aside nav button[data-view="home"]').getAttribute('aria-current'),'page');
       assert.ok(await devicePage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'No page overflow on '+device.name);
       assert.ok(await devicePage.locator('.homeShortcuts button').count()>0,'Home exposes available destinations');
-      if(screenshotDir) {
-        const name=device.name+'-'+device.width+'x'+device.height;
-        await devicePage.screenshot({path:path.join(screenshotDir,name+'-home.png')});
-        await devicePage.evaluate(()=>show('live'));
-        await devicePage.waitForSelector('#chan [data-live-index]');
-        await devicePage.screenshot({path:path.join(screenshotDir,name+'-live.png')});
-        await devicePage.evaluate(()=>show('guide'));
-        await devicePage.waitForSelector('.guideHeader');
-        await devicePage.screenshot({path:path.join(screenshotDir,name+'-guide.png')});
-        await devicePage.evaluate(()=>show('home'));
-        await devicePage.waitForSelector('[data-continue-id="iptv-movie:p:1"]');
-      }
+      const name=device.name+'-'+device.width+'x'+device.height;
+      if(screenshotDir)await devicePage.screenshot({path:path.join(screenshotDir,name+'-home.png')});
+      await devicePage.evaluate(()=>show('live'));
+      await devicePage.waitForSelector('#chan [data-live-index]');
+      assert.equal(await devicePage.locator('#chan').isVisible(),true,'Live channel list remains visible on '+name);
+      if(screenshotDir)await devicePage.screenshot({path:path.join(screenshotDir,name+'-live.png')});
+      await devicePage.evaluate(()=>show('guide'));
+      await devicePage.waitForSelector('.guideHeader');
+      if(screenshotDir)await devicePage.screenshot({path:path.join(screenshotDir,name+'-guide.png')});
+      await devicePage.evaluate(()=>show('home'));
+      await devicePage.waitForSelector('[data-continue-id="iptv-movie:p:1"]');
       if(device.name==='phone'){
         assert.equal(await devicePage.locator('#compactSearchButton').isVisible(),true);
       }
