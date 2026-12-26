@@ -65,7 +65,7 @@ const responsiveHomeRefresh=debounce(()=>{
   const mode=document.body.dataset.clientMode;
   if(mode===previousDeviceMode)return;
   previousDeviceMode=mode;
-  if(currentView==='home'&&continueHomeSnapshot&&!document.querySelector('video')&&!$('#app').classList.contains('hidden')){
+  if(currentView==='home'&&continueHomeSnapshot&&continueHomeSnapshotScope===privateScope()&&!document.querySelector('video')&&!$('#app').classList.contains('hidden')&&!$('#content').querySelector('.mobileHomeState,.emptyHomeHero')){
     renderHomeContent(continueHomeSnapshot);
   }
 },200);

@@ -161,3 +161,33 @@ html.tvProductExperience body{cursor:auto}
 @media(prefers-reduced-motion:reduce){
   html.isTV button:focus-visible,html.isTV [tabindex]:focus-visible{transform:none!important;transition:none!important}
 }
+
+/* Home uses the same content on every device, with rails sized for the
+   actual interaction mode rather than raw viewport width. */
+.homeExperience3 .hx3Hero h1{white-space:normal;overflow-wrap:anywhere;line-height:1.1}
+.homeExperience3 .hx3HeroContent{min-width:0;width:100%}
+.homeExperience3 .hx3Search{display:flex;flex-wrap:wrap;min-width:0}
+.homeExperience3 .hx3Search input{min-width:0;width:auto;flex:1 1 200px}
+.homeExperience3 .hx3SectionHead{flex-wrap:wrap;gap:8px}
+.homeExperience3 .hx3SectionHead button{min-height:44px}
+.homeExperience3 .hx3CardBody b{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.4}
+.homeExperience3 .hx3Rail{padding:10px 10px 16px;scroll-padding-inline:10px}
+.homeExperience3 .hx3Rail--continue,.homeExperience3 .hx3Rail--live{grid-auto-columns:clamp(210px,25vw,320px)}
+.homeExperience3 .hx3-continue .hx3Artwork{aspect-ratio:16/9}
+.homeExperience3.mtv-device-mobile .hx3Rail{grid-auto-columns:clamp(126px,42vw,190px);gap:10px}
+.homeExperience3.mtv-device-mobile .hx3Rail--continue,.homeExperience3.mtv-device-mobile .hx3Rail--live{grid-auto-columns:clamp(200px,76vw,290px)}
+.homeExperience3.mtv-device-mobile .hx3Hero{min-height:0}
+.homeExperience3.mtv-device-mobile .hx3HeroContent{padding:20px 16px}
+.homeExperience3.mtv-device-mobile .hx3Hero h1{font-size:clamp(1.45rem,6vw,2rem)}
+.homeExperience3.mtv-device-mobile .hx3HeroActions button{flex:1;min-height:48px}
+.homeExperience3.mtv-device-tablet .hx3Rail{grid-auto-columns:clamp(145px,18vw,220px)}
+.homeExperience3.mtv-device-tablet .hx3Rail--continue,.homeExperience3.mtv-device-tablet .hx3Rail--live{grid-auto-columns:clamp(220px,32vw,340px)}
+.homeExperience3.mtv-device-tablet .hx3HeroActions button{min-height:48px}
+.homeExperience3.mtv-device-tv .hx3Rail{padding:18px 18px 24px;scroll-padding-inline:18px}
+.homeExperience3.mtv-device-tv .hx3Rail--continue,.homeExperience3.mtv-device-tv .hx3Rail--live{grid-auto-columns:340px}
+.homeExperience3.mtv-device-tv .hx3CardBody{font-size:1.12rem}
+.homeExperience3.mtv-device-tv .hx3SectionHead button{min-height:54px}
+@media(min-width:720px) and (orientation:landscape){
+  .homeExperience3.mtv-device-mobile .hx3Rail{grid-auto-columns:clamp(126px,23vw,180px)}
+  .homeExperience3.mtv-device-mobile .hx3Rail--continue,.homeExperience3.mtv-device-mobile .hx3Rail--live{grid-auto-columns:clamp(200px,42vw,300px)}
+}

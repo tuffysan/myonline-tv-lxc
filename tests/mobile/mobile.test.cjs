@@ -70,6 +70,11 @@ const server = http.createServer(async (req, res) => {
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('body').evaluate(el=>el.classList.contains('mobileSheetOpen')),false);
     await page.locator('#mobileMoreButton').click();
+    await page.getByRole('button',{name:'Display layout'}).click();
+    await page.waitForSelector('#displayModeDialog[open]');
+    await page.getByRole('button',{name:'Cancel',exact:true}).click();
+    await page.waitForSelector('#displayModeDialog',{state:'detached'});
+    await page.locator('#mobileMoreButton').click();
     await page.locator('main > header').click({position:{x:5,y:5}});
     assert.equal(await page.locator('body').evaluate(el=>el.classList.contains('mobileSheetOpen')),false);
     await page.evaluate(()=>{authState.role='User';navigationConfig={items:[{id:'movies',enabled:false}]};applyNavigationConfig();});
@@ -196,7 +201,9 @@ const server = http.createServer(async (req, res) => {
         providers=[{id:'p',name:'Test source',type:'xtream'}];currentProvider='p';return show('home');
       });
       await devicePage.waitForTimeout(250);
-      assert.equal(await devicePage.locator('body').getAttribute('data-client-mode'),device.name==='phone'?'mobile':device.name);
+      const expectedMode=device.name==='phone'?'mobile':device.name;
+      assert.equal(await devicePage.locator('body').getAttribute('data-client-mode'),expectedMode);
+      assert.equal(await devicePage.locator('.homeExperience3').evaluate(el=>el.classList.contains('mtv-device-'+document.body.dataset.clientMode)),true,'Shared Home uses the detected device mode');
       assert.equal(await devicePage.locator('#app > aside nav button[data-view="home"]').getAttribute('aria-current'),'page');
       assert.ok(await devicePage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'No page overflow on '+device.name);
       if(device.name==='tv'){
@@ -208,10 +215,11 @@ const server = http.createServer(async (req, res) => {
         assert.equal(await devicePage.evaluate(()=>!!document.activeElement?.closest('#tvProductLauncher')),true,'Remote focus stays inside menu');
         await devicePage.keyboard.press('Escape');
         assert.equal(await devicePage.locator('#tvProductLauncher').count(),0);
-        await devicePage.locator('#displayModeButton').click();
+        await devicePage.locator('#displayModeButton').focus();
+        await devicePage.keyboard.press('Enter');
         await devicePage.waitForSelector('#displayModeDialog[open]');
         await devicePage.getByRole('button',{name:'Cancel',exact:true}).click();
-        assert.equal(await devicePage.locator('#displayModeDialog').count(),0);
+        await devicePage.waitForSelector('#displayModeDialog',{state:'detached'});
       }
       const menu=devicePage.locator('[data-continue-id="iptv-movie:p:1"] .continueMenuButton');
       await menu.focus();await devicePage.keyboard.press('Enter');

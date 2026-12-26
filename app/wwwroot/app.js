@@ -5235,7 +5235,8 @@ window.MyOnlineTvProduct={
   document.addEventListener('focusin',e=>{
     if(!p.active)return;
     const el=e.target;if(!el?.scrollIntoView)return;
-    if(el.matches('button,a[href],[tabindex],input,select'))el.scrollIntoView({block:'nearest',inline:'center'});
+    // Do not move a mouse/touch target between pointer-down and click.
+    if(el.matches('button:focus-visible,a[href]:focus-visible,[tabindex]:focus-visible,input:focus-visible,select:focus-visible'))el.scrollIntoView({block:'nearest',inline:'nearest'});
   });
   new MutationObserver(()=>{if(p.active)p.ensureShell()}).observe(document.body,{childList:true,subtree:false});
   setTimeout(refresh,0);
@@ -5946,12 +5947,12 @@ const experience19Tokens=Object.freeze({
   breakpoints:{mobile:640,tablet:1024,tv:1600}
 });
 
-function experience19Device(width=window.innerWidth){
-  const w=Math.max(0,Number(width)||0);
-  if(w>=experience19Tokens.breakpoints.tv)return 'tv';
-  if(w>=experience19Tokens.breakpoints.tablet)return 'desktop';
-  if(w>=experience19Tokens.breakpoints.mobile)return 'tablet';
-  return 'mobile';
+function experience19Device(width){
+  // The actual device mode is the source of truth for shared surfaces.
+  // Width-only previews use compact/standard breakpoints, never assume a TV.
+  if(width===undefined&&document.body?.dataset.clientMode)return document.body.dataset.clientMode;
+  const w=Math.max(0,Number(width??window.innerWidth)||0);
+  return w<720?'mobile':w<1180?'tablet':'desktop';
 }
 
 function experience19Class(component,variant='default',device=experience19Device()){
@@ -6043,20 +6044,20 @@ function homeExperience3Card(x,kind='media'){
 }
 function homeExperience3Rail(title,items,kind='media',more=''){
  if(!items?.length)return '';
- return `<section class=hx3Section><div class=hx3SectionHead><h2>${esc(title)}</h2>${more}</div><div class=hx3Rail>${items.map(x=>homeExperience3Card(x,kind)).join('')}</div></section>`;
+ return `<section class=hx3Section><div class=hx3SectionHead><h2>${esc(title)}</h2>${more}</div><div class="hx3Rail hx3Rail--${kind}">${items.map(x=>homeExperience3Card(x,kind)).join('')}</div></section>`;
 }
 function renderHomeExperience3({unifiedMovies=[],unifiedSeries=[],continueItems=[],homeHistory=[],homeLiveNow=[]}){
  const hero=homeExperience3Hero(unifiedMovies,unifiedSeries,[]), favs=getMediaFavs().slice(0,16);
  const recent=[...unifiedMovies,...unifiedSeries].filter(x=>x.addedAt).sort((a,b)=>new Date(b.addedAt)-new Date(a.addedAt)).slice(0,18);
  const live=homeLiveNow.slice(0,14).map(x=>({...x.channel,channel:x.channel,program:x.program,subtitle:x.program?.title||''}));
- content.innerHTML=`<main class="homeExperience3 mtv-device-${experience19Device()}" data-home-version="${HOME_EXPERIENCE_3_VERSION}">
+ content.innerHTML=`<div class="homeExperience3 mtv-device-${experience19Device()}" data-home-version="${HOME_EXPERIENCE_3_VERSION}">
  <section class=hx3Hero${hero.image?` style="--hx3-hero-image:url('${escAttr(hero.image)}')"`:''}><div class=hx3HeroShade></div><div class=hx3HeroContent><span class=hx3Eyebrow>${esc(hero.eyebrow)}</span><h1>${esc(hero.title)}</h1><p>${esc(hero.subtitle)}</p><div class=hx3HeroActions><button class="btn primaryBtn" onclick='${hero.action}'>${esc(hero.label)}</button><button class=btn onclick="show('guide')">▤ Guide</button></div><div class=hx3Search><input id=homeSearch aria-label="Search MyOnlineTV" placeholder="Search movies, series, channels…"><button class=btn id=homeSearchButton>Search</button></div></div></section>
- ${continueItems?.length?homeExperience3Rail('Continue Watching',continueItems.slice(0,16),'continue','<button class=linkButton onclick="clearContinueWatching()">Clear all</button>'):'<section class="hx3Section hx3ContinueEmpty"><div class=hx3SectionHead><h2>Continue Watching</h2></div><p>Start a movie or episode and it will appear here.</p></section>'}
+ ${continueItems?.length?homeExperience3Rail('Continue Watching',continueItems.slice(0,16),'continue','<button class="linkButton continueClearButton" onclick="clearContinueWatching()">Clear Continue Watching</button>'):'<section class="hx3Section hx3ContinueEmpty"><div class=hx3SectionHead><h2>Continue Watching</h2></div><p>Start a movie or episode and it will appear here.</p></section>'}
  ${homeExperience3Rail('Live Now',live,'live',`<button class=linkButton onclick="show('guide')">Open Guide</button>`)}
  ${homeExperience3Rail('Favorites',favs,'favorite')}
  ${homeExperience3Rail('Recently Added',recent)}
  ${homeExperience3Rail('Movies',unifiedMovies.slice(0,18),'media',`<button class=linkButton onclick="show('movies')">See all</button>`)}
- ${homeExperience3Rail('Series',unifiedSeries.slice(0,18).map(x=>({...x,kind:"series"})),'media',`<button class=linkButton onclick="show('series')">See all</button>`)}<div id=mediaPlayer></div></main>`;
+ ${homeExperience3Rail('Series',unifiedSeries.slice(0,18).map(x=>({...x,kind:"series"})),'media',`<button class=linkButton onclick="show('series')">See all</button>`)}<div id=mediaPlayer></div></div>`;
  $('#homeSearchButton').onclick=homeQuickSearch; $('#homeSearch').onkeydown=e=>{if(e.key==='Enter')homeQuickSearch()}; return true;
 }
 function homeExperience3Capabilities(){return {version:HOME_EXPERIENCE_3_VERSION,responsive:true,hero:true,continueWatching:true,favorites:true,liveNow:true,quickNavigation:true,keyboardAndRemote:true,sharedPlayback:true};}
