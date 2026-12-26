@@ -243,6 +243,9 @@ const server = http.createServer(async (req, res) => {
       await devicePage.evaluate(()=>show('live'));
       await devicePage.waitForSelector('#chan [data-live-index]');
       assert.equal(await devicePage.locator('#chan').isVisible(),true,'Live channel list remains visible on '+name);
+      if(device.name==='tablet'&&device.width<device.height){
+        assert.ok(await devicePage.locator('#chan [data-live-index]').first().evaluate(el=>el.getBoundingClientRect().top<innerHeight-76),'Portrait tablet shows a channel before scrolling');
+      }
       if(screenshotDir)await devicePage.screenshot({path:path.join(screenshotDir,name+'-live.png')});
       await devicePage.evaluate(()=>show('guide'));
       await devicePage.waitForSelector('.guideHeader');

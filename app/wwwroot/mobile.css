@@ -306,3 +306,9 @@ html.isMobile .mobile371PlayerStage:not(.hasLiveVideo) #liveDetails{display:none
   html.isTablet:not(.isTV) main header .desktop363HeaderSearch{display:none!important}
   html.isTablet:not(.isTV) .liveChannelPane{display:flex!important;min-height:0;height:auto!important}
 }
+@media(min-width:720px) and (max-width:900px) and (orientation:portrait){
+  /* The first channel should be reachable immediately on portrait tablets. */
+  html.isTablet:not(.isTV) .tvLiveShell .liveEmptyState{min-height:180px;padding:18px}
+  html.isTablet:not(.isTV) .liveStage:has(.liveEmptyState) #liveDetails{display:none!important}
+  html.isTablet:not(.isTV) .tvLiveShell .liveHelp{display:none}
+}
