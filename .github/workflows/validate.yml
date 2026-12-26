@@ -12,6 +12,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Validate distribution dependencies and bridge separation
+        shell: pwsh
+        run: |
+          ./scripts/Test-DistributionDependencies.ps1
+          ./tests/distribution_dependencies.Tests.ps1
+
+      - name: Validate deployment bootstrap and loopback binding
+        shell: bash
+        run: |
+          bash scripts/DEPLOYMENT-GATE.sh
+          bash scripts/check-loopback-binding.sh
+
       - name: Bash syntax
         run: |
           bash -n install-lxc.sh

@@ -78,28 +78,8 @@ $publishedTags = @($publishedTags | Where-Object { -not [string]::IsNullOrWhiteS
 Assert-ReleaseVersion $version ($knownTags + $publishedTags)
 
 Step "[0/7] Dependency policy gate"
-Write-Host 'Scanning build/test/release/deployment/update scripts for forbidden runtime dependencies...'
-$forbiddenRuntimeTokens = @(
-  ('py' + 'thon3'),
-  ('py' + 'thon.exe'),
-  ('py' + 'thon3.exe'),
-  ('p' + 'y.exe'),
-  ('p' + 'ip3'),
-  ('p' + 'ip.exe')
-)
-$scriptFiles = @(Get-ChildItem -Path $repo -Recurse -File -Include *.ps1,*.cmd,*.sh,*.yml,*.yaml | Where-Object { $_.FullName -notmatch '[\\/]bin[\\/]|[\\/]obj[\\/]|[\\/]node_modules[\\/]' })
-$dependencyHits = foreach ($file in $scriptFiles) {
-  foreach ($token in $forbiddenRuntimeTokens) {
-    foreach ($match in @(Select-String -LiteralPath $file.FullName -SimpleMatch $token -ErrorAction SilentlyContinue)) {
-      [PSCustomObject]@{ File=$file.FullName.Substring($repo.Length).TrimStart('\','/'); Line=$match.LineNumber; Text=$match.Line.Trim() }
-    }
-  }
-}
-if ($dependencyHits) {
-  $dependencyHits | Sort-Object File,Line -Unique | Format-Table -AutoSize | Out-Host
-  throw 'Forbidden runtime dependency detected. MyOnlineTV distribution tooling must remain .NET/PowerShell/POSIX-shell only.'
-}
-Write-Host 'PASS: distribution tooling has no forbidden runtime dependency.'
+& (Join-Path $PSScriptRoot 'scripts/Test-DistributionDependencies.ps1') -RepoPath $repo
+& (Join-Path $PSScriptRoot 'tests/distribution_dependencies.Tests.ps1')
 
 $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
 if ($nodeCommand) {

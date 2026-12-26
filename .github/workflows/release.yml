@@ -47,6 +47,18 @@ jobs:
 
           echo "Accepted release tag: ${TAG}"
 
+      - name: Validate distribution dependencies and bridge separation
+        shell: pwsh
+        run: |
+          ./scripts/Test-DistributionDependencies.ps1
+          ./tests/distribution_dependencies.Tests.ps1
+
+      - name: Validate deployment bootstrap and loopback binding
+        shell: bash
+        run: |
+          bash scripts/DEPLOYMENT-GATE.sh
+          bash scripts/check-loopback-binding.sh
+
       - name: Guard established release line
         shell: pwsh
         run: |

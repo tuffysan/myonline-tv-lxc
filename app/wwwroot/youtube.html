@@ -18,8 +18,8 @@ button,.action{display:inline-block;background:#c62828;color:white;border:0;bord
 <form id="videoForm"><input id="videoUrl" type="text" required placeholder="Paste YouTube video, Shorts or playlist link" aria-label="YouTube URL"><button type="submit">Play</button></form>
 <p id="error" role="alert" class="hidden"></p>
 <div id="playerHost" class="hidden"><iframe id="videoPlayer" class="player" title="YouTube player" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe>
-<div class="actions"><button id="directPlay" type="button" class="secondary">Try ad-reduced playback (experimental)</button><span id="directStatus" role="status"></span><a id="externalVideo" class="action secondary" target="_blank" rel="noopener noreferrer">Open on YouTube ↗</a><button id="stopPlayer" type="button" class="secondary">Stop</button></div></div>
-<p class="note">Choose experimental direct playback to try a stream without YouTube player ads. Availability, browser compatibility and ad reduction are not guaranteed. Official embedded playback remains the fallback. Google sign-in and account features work on YouTube's own site.</p>
+<div class="actions"><button id="directPlay" type="button" class="secondary">Optional bridge playback</button><span id="directStatus" role="status"></span><a id="externalVideo" class="action secondary" target="_blank" rel="noopener noreferrer">Open on YouTube ↗</a><button id="stopPlayer" type="button" class="secondary">Stop</button></div></div>
+<p class="note">Optional bridge playback requires a compatible, separately managed local service. The official embedded player remains the default and works without the bridge. Google sign-in and account features work on YouTube's own site.</p>
 </section>
 <section class="panel"><h2>Search</h2><form id="searchForm"><input id="searchQuery" type="search" required maxlength="120" placeholder="Search videos on YouTube" aria-label="Search YouTube"><button type="submit">Search ↗</button></form>
 <p class="note">Search opens official YouTube. No YouTube API key or billable Google Cloud project required.</p></section>
@@ -73,7 +73,7 @@ $('directPlay').addEventListener('click',async()=>{
  btn.disabled=true;status.textContent='Resolving video…';
  try{
   const resp=await fetch('/api/youtube/resolve?id='+encodeURIComponent(id),{credentials:'same-origin',cache:'no-store'});
-  if(!resp.ok)throw Error('Direct playback unavailable ('+resp.status+')');
+  if(!resp.ok)throw Error('Optional bridge unavailable or video unsupported ('+resp.status+')');
   const data=await resp.json();
   if(!data.stream||!/^https:\/\//.test(data.stream))throw Error('No compatible stream');
   const iframe=$('videoPlayer');
@@ -82,7 +82,7 @@ $('directPlay').addEventListener('click',async()=>{
   if(!video){video=document.createElement('video');video.id='directVideo';video.className='player';video.controls=true;video.playsInline=true;iframe.insertAdjacentElement('afterend',video)}
   iframe.classList.add('hidden');video.classList.remove('hidden');video.src=data.stream;
   try{await video.play();status.textContent='Direct playback active'}catch{status.textContent='Press Play on the video to start'}
- }catch(e){status.textContent=e.message+' — use the official player above';$('videoPlayer').classList.remove('hidden')}
+ }catch(e){status.textContent=e.message+' — use the official YouTube player above';$('videoPlayer').classList.remove('hidden')}
  finally{btn.disabled=false}
 });
 $('stopPlayer').addEventListener('click',()=>{$('videoPlayer').removeAttribute('src');const v=$('directVideo');if(v){v.pause();v.removeAttribute('src');v.load()}$('playerHost').classList.add('hidden')});

@@ -83,7 +83,7 @@ runtime smoke test is completed.
 
 ## One-click release (v39.8.5+)
 
-On a Windows development machine with Git, .NET 10 SDK, Python 3 and GitHub CLI installed/authenticated, run:
+On a Windows development machine with Git, .NET 10 SDK, PowerShell and GitHub CLI installed/authenticated, run:
 
 ```powershell
 .\RELEASE.cmd

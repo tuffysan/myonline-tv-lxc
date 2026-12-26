@@ -140,15 +140,17 @@ Use:
 - `CHANGELOG.md` for release history
 - GitHub Releases for version-specific release notes
 
-## Experimental YouTube bridge (development branch)
+## Optional YouTube bridge (separate service)
 
-The Proxmox installer and updater automatically attempt to install the local YouTube bridge **after** the normal web health checks, when the release source contains `scripts/youtube-bridge/`. The bridge runs in the same CT on loopback port 5089 as a separate systemd service. The main TV installation remains operational if bridge setup fails; warnings are printed. Set `MYONLINE_YOUTUBE_BRIDGE=0` on the Proxmox host to skip it.
+MyOnline TV uses the official YouTube player by default. The standard Proxmox installer, updater and release bundles do not install, update or remove the experimental local bridge or its dependencies.
 
-On the Proxmox host, after installing a release that includes this feature:
+If you already operate a compatible bridge in the same LXC, MyOnline TV can continue to connect to it at `http://127.0.0.1:5089` (or an explicitly configured loopback address via `MYONLINE_YOUTUBE_BRIDGE_URL`). No external port is required. Bridge failure or absence does not prevent normal installation or playback through the official player.
+
+To check an existing bridge, substitute your container ID on the Proxmox host:
 
 ```bash
-pct exec 145 -- systemctl status myonlinetv-youtube-bridge --no-pager
-pct exec 145 -- curl -fsS http://127.0.0.1:5089/health
+pct exec <CTID> -- systemctl status myonlinetv-youtube-bridge --no-pager
+pct exec <CTID> -- curl -fsS http://127.0.0.1:5089/health
 ```
 
-This is experimental. The bridge needs outbound access to YouTube, installs yt-dlp from PyPI and does not guarantee ad-free or browser-compatible playback. No external port is opened for the bridge. A new GitHub release containing both the updated web app and bridge scripts is required for the normal updater to deliver this feature; a draft PR is not a release.
+The previous experimental bridge source is preserved on the [archive/experimental-youtube-bridge branch](https://github.com/tuffysan/myonline-tv-lxc/tree/archive/experimental-youtube-bridge/scripts/youtube-bridge). It is outside the standard product distribution and is not maintained or installed by the main release process. Existing bridge operators are responsible for its lifecycle and security updates.
