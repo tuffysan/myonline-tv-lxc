@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 27331)
-Total output lines: 2037
-
 ## Unreleased — cross-device navigation and layout
 
 - Distinguish large touch tablets from TV browsers and provide a local automatic/TV layout preference.
@@ -8,6 +5,9 @@ Total output lines: 2037
 - Extend browser regression coverage across device profiles; unchanged stream contracts.
 - Add source switching and searchable channel groups on phones, searchable guide lists on touch tablets, direct Home destinations, accessible player controls, and working PWA shortcut icons.
 - Improve remote focus, title search, retry and empty/loading states in native TV clients.
+- Add integrated official YouTube playback and navigation; preserve the authenticated loopback resolver contract for separately operated legacy bridges.
+- Separate the experimental bridge from standard Proxmox installation, update and release packaging; existing bridge services are left untouched.
+- Enforce the distribution dependency policy in local release and GitHub Actions validation.
 
 ## v41.1.0 — Playback Core
 - Rebuilt VOD decision path around reliable Direct Play and deterministic H.264/AAC HLS fallback.
@@ -937,7 +937,220 @@ Release candidate only: native-client/target-LXC validation and review of functi
 - D-pad, Media3 and HLS-readiness Android-TV contract.
 - Zero mandatory runtime cost preserved.
 
-## v31.2.0 — Multi-de…2331 tokens truncated…ncludes all prior authentication, provider editing, profile permissions, TV remote UX, caching and recovery functionality.
+## v31.2.0 — Multi-device Platform
+- Browser/mobile/tablet/TV/Android-TV device platform.
+- Zero mandatory runtime cost preserved.
+
+## v31.2.0 — Universal Search
+- One local search domain across TV, EPG, media and recordings.
+- Zero mandatory runtime cost preserved.
+
+## v31.2.0 — Personal Home
+- Personal local Home rail composition.
+- Zero mandatory runtime cost preserved.
+
+## v31.2.0 — Profiles 2.0
+- Profile, kids-mode and per-profile preference contract.
+- Zero mandatory runtime cost preserved.
+
+## v31.2.0 — Playback Resilience
+- Bounded playback fallback plan and useful error stages.
+- Zero mandatory runtime cost preserved.
+
+## v31.2.0 — Playback Engine 2.0
+- Central direct/HLS/remux/transcode decision policy.
+- Zero mandatory runtime cost preserved.
+
+## v31.2.0 — Unified Library 4.0
+- Deterministic dedupe and best-source policy.
+- Zero mandatory runtime cost preserved.
+
+## v31.2.0 — Live TV 4.0
+- TV-first zapping, Now/Next and previous-channel capabilities.
+- Zero mandatory runtime cost preserved.
+
+## v31.2.0 — Server Media Index
+- Local searchable media-index contract.
+- Zero mandatory runtime cost preserved.
+
+## v31.2.0 — Performance & Diagnostics
+- Local performance measurements and diagnostics.
+- Zero mandatory runtime cost preserved.
+
+## v31.2.0
+- New TV-first Live TV layout with compact channel rail and player/program panel.
+- Hide-channel action moved to the right-side action group.
+- Added current/next programme details and progress to Live TV.
+- Added Home “On TV now” rail.
+- Refined EPG styling and responsive TV/tablet layout.
+
+# v31.2.0 — Feature Completion
+
+- Build fix: FeatureCompletionCatalog moved to the global namespace so top-level Program.cs can resolve it.
+
+- Added audited feature catalogue with FULLY IMPLEMENTED / PARTIAL / FOUNDATION / MISSING states.
+- Added Admin → Feature Completion dashboard.
+- Added `/api/admin/feature-completion`.
+- Added `/api/platform/cost-policy`.
+- Made zero mandatory runtime cost an explicit audited release property.
+- Added roadmap for turning foundations into end-to-end features.
+- No paid AI/cloud dependency introduced.
+
+# Changelog
+
+## v6.2.0 — Navigation hotfix
+- Fixed Appliance menu click not dispatching `applianceView()`.
+- Fixed Alerts menu click not dispatching `notificationsView()`.
+- Fixed Rooms menu click not dispatching `roomsView()`.
+- Fixed Library menu click not dispatching `unifiedLibraryView()`.
+- Added regression validation for every menu view registered in the v2.0 navigation.
+
+
+## v6.2.0 — DVR & Storage
+- Exposed Live TV recording directly in Live TV and the player.
+- Reworked Guide programme click into Play / Record actions.
+- Added Admin → Storage.
+- Added mounted-path/NAS destinations.
+- Added rclone cloud destinations and target connectivity tests.
+- Added default DVR and Download destinations.
+- DVR now requires external/configured storage instead of permanent LXC storage.
+- Download now offers This device or configured Storage destination.
+- Added direct browser/device download endpoint.
+- Added rclone installation to install/update dependencies.
+
+
+## v1.0.0 — First stable milestone
+- Promoted the cumulative v0.9.4 feature set to the first 1.0 milestone.
+- Added release and device regression checklist.
+- Added v1.0.0 upgrade notes.
+- No deliberate feature expansion over v0.9.4; focus is release readiness and a stable baseline.
+
+
+## v0.9.4 — Home redesign
+- Rebuilt Home around source shortcuts and media rails.
+- Added conditional Plex/Jellyfin Home shortcuts.
+- Added poster-based favourites rail.
+- Reordered Continue Watching, Recently Added and Recently Watched.
+- Moved external streaming links into a collapsible section.
+
+
+## v0.9.3 — Series UX
+- Added episode watched-state store per profile.
+- Added Play next unwatched.
+- Added IPTV Watched/Unwatch controls.
+- Added watched styling for IPTV and unified episodes.
+- Added next-episode prompt after playback completion.
+
+
+## v0.9.2 — Continue Watching
+- Added duration-aware Continue Watching records.
+- Added progress bars and elapsed/total time.
+- Added Mark as watched.
+- Suppressed zero/very-short resume entries.
+- Auto-removes completed playback from Continue Watching.
+
+
+## v0.9.1 — Stabilization
+- Hardened remote-key detection.
+- Fixed Mobile More-sheet close state and Escape handling.
+- Added release smoke-test checklist.
+- No new major feature surface; this release is deliberately regression-focused.
+
+
+## v0.9.0 — Responsive & TV UX
+- Added dedicated mobile, tablet, desktop and TV breakpoints.
+- Added mobile bottom navigation and More sheet.
+- Added tablet portrait bottom navigation and landscape compact sidebar.
+- Added swipe-friendly media rails and denser mobile poster grids.
+- Added sticky Guide channel column for mobile/tablet.
+- Added 10-foot TV sizing, focus treatment and fullscreen player improvements.
+- Added TV rail scrolling fallback when spatial navigation reaches an edge.
+- Replaced random remote focus IDs with deterministic per-session IDs.
+
+
+## v0.8.5 — Poster recovery
+- Added IPTV catalogue-based poster backfill for Continue Watching and Recently Watched.
+- Added legacy title normalization for `SC - ...` history entries.
+- Added poster-only Continue Watching update endpoint that preserves Updated/order.
+- Added Series-list poster fallback when series detail has no cover.
+- Recovered posters are persisted to avoid repeated catalogue repair.
+
+
+## v0.8.4 — Separate Plex and Jellyfin menus
+- Added dynamic Plex navigation item when an enabled Plex connection exists.
+- Added dynamic Jellyfin navigation item when an enabled Jellyfin connection exists.
+- Added dedicated Plex Movies / Series view.
+- Added dedicated Jellyfin Movies / Series view.
+- Multiple same-type media servers are aggregated inside their own menu.
+- IPTV Movies and Series remain separate.
+- Media-library navigation refreshes after add/remove in Admin.
+
+
+## v0.8.3 — Poster rails & modern scrollbars
+- Added poster persistence to Continue Watching.
+- Added poster artwork to Continue Watching and Recently Watched cards.
+- Added IPTV episode fallback from episode poster to series cover.
+- Added poster persistence for Plex/Jellyfin unified playback.
+- Added best-effort artwork recovery for compatible legacy entries.
+- Redesigned history cards for a TV/media-center layout.
+- Added thin rounded custom horizontal scrollbars for Chromium/Edge/Safari and Firefox.
+
+
+## v0.8.2 — Continue Watching & Recently Watched
+- Fixed IPTV Movie Continue Watching by persisting provider and exact movie ID in the resume key.
+- Fixed IPTV Episode Continue Watching by persisting provider, exact episode ID and extension.
+- Added backward compatibility for v0.8.1 movie resume entries.
+- Recently Watched movie cards now open the exact title.
+- New episode history entries preserve exact playback metadata.
+- Added individual and Clear all actions for Continue Watching.
+- Added individual and Clear all actions for Recently Watched.
+
+
+## v0.8.1 — Movie & Series duration
+- Added server-side ffprobe duration detection for VOD/episode playback.
+- Media session responses now include `durationSeconds`.
+- Player now shows elapsed time and total runtime.
+- Browser metadata duration remains a fallback when ffprobe cannot determine runtime.
+- Live TV behavior remains unchanged.
+
+
+## v0.8.0 — DVR & Live TV Recording
+- Added persistent DVR recording queue.
+- Added dedicated Recordings navigation and management view.
+- Added manual recording scheduling by provider/channel/start/end.
+- Added Shift+click recording from TV Guide programmes.
+- Added FFmpeg stream-copy recording to MPEG-TS.
+- Added cancel/remove/download endpoints and recording status tracking.
+- Added scheduler recovery for missed windows.
+- Kept v0.7.2 Media Center UX and Plex/Jellyfin features cumulative.
+
+
+## v0.7.2 — Media Center UX
+- Added Recently Added media-library rail on Home.
+- Added All / Live / Movies / Series filters to global Search.
+- Plex/Jellyfin search results now open/play the unified item directly.
+- Fixed unified Plex/Jellyfin playback to use `playServerMedia`.
+- Added resume-from-position for unified Continue Watching.
+- Added next-episode context and a Next episode action for unified series.
+- Added TV/remote focus polish for horizontal rails and episode cards.
+- Kept v0.7.1 Plex/Jellyfin library selection and security improvements.
+
+
+## v0.7.1 — Plex/Jellyfin completion & stability
+- Added persistent Plex/Jellyfin library selection in Admin.
+- Preserves selected libraries when editing a media-library connection.
+- Jellyfin catalogue queries now respect selected libraries, matching Plex behavior.
+- Routes Plex/Jellyfin artwork through MyOnline TV proxy tokens so media-server credentials are not exposed in browser image URLs.
+- Added unified series episode discovery for Plex and Jellyfin.
+- Unified series now opens an episode list rather than trying to play the series container.
+- Added stable unified Continue Watching identifiers and resume handling.
+- Keeps the v0.7.0 Live TV, Guide, IPTV Movies and IPTV Series baseline unchanged.
+
+
+## v0.7.0 — Unified Media Center
+- Promotes IPTV + Plex + Jellyfin integration to the v0.7.0 unified media-center milestone.
+- Includes media-library administration, unified catalogues, playback, Search and Home discovery.
+- Includes all prior authentication, provider editing, profile permissions, TV remote UX, caching and recovery functionality.
 - Keeps the generic PUBLISH.cmd / PUBLISH.ps1 release workflow.
 
 ## v0.7.0 — Unified Search & Home

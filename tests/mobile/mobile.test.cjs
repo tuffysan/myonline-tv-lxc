@@ -23,7 +23,7 @@ const server = http.createServer(async (req, res) => {
     const screenshotDir=process.env.MOBILE_DEVICE_SCREENSHOTS;
     if(screenshotDir)await fs.mkdir(screenshotDir,{recursive:true});
     const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});
-    let failCatalogue=false,searchFixture=false;
+    let failCatalogue=false,searchFixture=false,bridgeAvailable=false;
     const now=Date.now();
     const channels=Array.from({length:30},(_,i)=>({id:String(i),key:'c'+i,name:'Channel '+i,group:'News',epgId:'epg'+i}));
     const epg=channels.flatMap(c=>[{channel:c.id,title:'Current programme',start:new Date(now-1800000),stop:new Date(now+1800000)},{channel:c.id,title:'Next programme',start:new Date(now+1800000),stop:new Date(now+3600000)}]);
@@ -34,6 +34,10 @@ const server = http.createServer(async (req, res) => {
       if(!url.pathname.startsWith('/api/')){await route.continue();return;}
       const p=url.pathname;let body=[];
       if(p==='/api/auth/status')body={configured:false,authenticated:false};
+      else if(p==='/api/youtube/resolve'){
+        if(!bridgeAvailable){await route.fulfill({status:502,contentType:'application/json',body:JSON.stringify({error:'Optional bridge not available'})});return;}
+        body={stream:'https://example.invalid/mock-clip.mp4'};
+      }
       else if(p==='/api/providers')body=[{id:'p',name:'Test source',type:'xtream'},{id:'p2',name:'Second source',type:'xtream'}];
       else if(p.startsWith('/api/channel-preferences/'))body={hiddenGroups:[],hiddenChannels:[],aliases:{}};
       else if(p.startsWith('/api/channels/'))body=channels;
@@ -92,6 +96,22 @@ const server = http.createServer(async (req, res) => {
     await page.evaluate(()=>show('youtube'));
     await page.waitForSelector('#content iframe[src="/youtube.html"]');
     assert.equal(await page.locator('#title').innerText(),'YouTube');
+    // The standard player must remain usable with no separately installed bridge.
+    // All media requests are intercepted by apiRoutes; no actual video is fetched.
+    const youtube=page.frameLocator('#content iframe[src="/youtube.html"]');
+    await youtube.locator('#videoUrl').fill('https://www.youtube.com/watch?v=fixture0001');
+    await youtube.locator('#videoUrl').press('Enter');
+    await youtube.locator('#videoPlayer').waitFor({state:'visible'});
+    await youtube.locator('#directPlay').click();
+    await youtube.locator('#directStatus').filter({hasText:'Optional bridge unavailable'}).waitFor({state:'visible'});
+    assert.equal(await youtube.locator('#videoPlayer').isVisible(),true,'Official player remains visible if bridge is absent');
+    bridgeAvailable=true;
+    await youtube.locator('#directPlay').click();
+    await youtube.locator('#directVideo').waitFor({state:'visible'});
+    assert.equal(await youtube.locator('#directVideo').getAttribute('src'),'https://example.invalid/mock-clip.mp4');
+    assert.equal(await youtube.locator('#videoPlayer').isVisible(),false,'Existing compatible bridge contract still works');
+    bridgeAvailable=false;
+    console.log('PASS optional YouTube bridge and official-player fallback');
     await page.evaluate(()=>show('home'));
     console.log('PASS navigation and menu dismissal');
 
