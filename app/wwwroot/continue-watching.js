@@ -1,5 +1,5 @@
 // All layouts use the same profile-scoped Continue Watching API.
-let continueHomeSnapshot=null;
+let continueHomeSnapshot=null,continueHomeSnapshotScope=null;
 function continueCardActions(markup,item){
   return `<div class="continueManagedCard" data-continue-id="${escAttr(item.id)}">${markup}<button class="btn continueMenuButton" aria-haspopup="dialog" aria-label="Actions for ${escAttr(item.title||item.name||'Continue Watching')}" onclick="openContinueActions(this.closest('[data-continue-id]').dataset.continueId,this)">•••</button></div>`;
 }
@@ -19,6 +19,7 @@ tvHome361Poster=(item,kind)=>kind==='continue'?continueCardActions(continueTvCar
 const continueRenderHome=renderHomeContent;
 renderHomeContent=function(data){
   continueHomeSnapshot={...data,continueItems:[...(data.continueItems||[])]};
+  continueHomeSnapshotScope=privateScope();
   continueRenderHome(data);
   const section=content.querySelector('[data-continue-id]')?.closest('section');
   if(section){

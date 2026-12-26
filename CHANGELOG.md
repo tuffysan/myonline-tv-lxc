@@ -1,3 +1,9 @@
+## Unreleased — cross-device navigation and layout
+
+- Distinguish large touch tablets from TV browsers and provide a local automatic/TV layout preference.
+- Improve visible navigation state, phone menu, tablet labels, app-shell visibility, and remote focus/keyboard handling.
+- Extend browser regression coverage across device profiles; unchanged stream and native client contracts.
+
 ## v41.1.0 — Playback Core
 - Rebuilt VOD decision path around reliable Direct Play and deterministic H.264/AAC HLS fallback.
 - Added codec probing, direct-resume, playback-confirmed direct startup, FFmpeg reconnect, EVENT HLS, and atomic segments.

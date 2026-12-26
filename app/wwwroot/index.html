@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="mobile.css">
-<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#0b1a26"><link rel="icon" href="/icon.svg">
+
 </head>
 <body>
 <div id="auth" class="auth hidden"></div>
@@ -22,7 +22,7 @@
         <img class="brandIcon brand3624Icon" src="/app-icon.svg" alt="MyOnlineTV logo">
       </div>
     </div>
-    <nav>
+    <nav aria-label="Main navigation">
       <button data-view="home">⌂ Home</button>
       <button data-view="live">▣ Live TV</button>
       <button data-view="guide">▤ Guide</button>
@@ -51,7 +51,7 @@
     <header>
       <div class="mobile364HeaderBrand"><b>MyOnlineTV</b><img src="/app-icon.svg" alt=""></div><div class="desktop363HeaderTitle"><b id="title">Home</b><span id="status"></span></div>
       <label class="desktop363HeaderSearch" aria-label="Search"><span>⌕</span><input id="desktop363GlobalSearch" placeholder="Search movies, series, channels and programmes…"></label>
-      <div class="headerActions"><button id="updateIndicator" class="updateIndicator hidden" data-admin-only type="button" onclick="show('update')">↑ Update available</button><div id="userBadge"></div><div class="desktop363HeaderDivider" aria-hidden="true"></div><div class="desktop363DateTime"><span id="desktop363Date"></span><b id="desktop363Time"></b></div></div>
+      <div class="headerActions"><button id="displayModeButton" class="btn deviceLayoutButton" type="button" onclick="openDisplayMode()" title="Change display layout">Layout</button><button id="updateIndicator" class="updateIndicator hidden" data-admin-only type="button" onclick="show('update')">↑ Update available</button><div id="userBadge"></div><div class="desktop363HeaderDivider" aria-hidden="true"></div><div class="desktop363DateTime"><span id="desktop363Date"></span><b id="desktop363Time"></b></div></div>
     </header>
     <section id="content"></section>
   </main>

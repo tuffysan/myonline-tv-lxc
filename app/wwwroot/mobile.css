@@ -105,3 +105,89 @@ html.isMobile .mobile371PlayerStage.isMini .mobileRestorePlayer{display:block;wi
   html.isMobile .mobile364PosterRail{display:grid;grid-auto-flow:column;grid-auto-columns:24vw;gap:12px;overflow-x:auto}
   html.isMobile .mobile364LandscapeRail{display:grid;grid-auto-flow:column;grid-auto-columns:42vw;gap:12px;overflow-x:auto}
 }
+
+/* Cross-device usability: a consistent navigation state, accessible layout
+   selector and comfortable touch/remote targets. */
+html body #app.hidden.hidden,html body #app > aside nav button.hidden.hidden,html body #app > aside nav button.navConfigHidden.navConfigHidden{display:none!important}
+#app > aside nav button[aria-current="page"]{background:#163b54!important;color:#e3f7ff!important;box-shadow:inset 3px 0 #72d6ff}
+#app > aside{min-height:0}
+#app > aside nav{min-height:0;overflow-y:auto!important;overscroll-behavior:contain}
+#app > aside .logout{flex-shrink:0}
+#app button:focus-visible,#app a:focus-visible,#app input:focus-visible,#app select:focus-visible{outline:3px solid #82ddff;outline-offset:3px}
+.deviceLayoutButton{white-space:nowrap;min-height:44px}
+.deviceLayoutDialog{padding:24px;width:min(92vw,480px);max-height:85vh;overflow:auto;color:#eef7ff;background:#102230;border:1px solid #47728e;border-radius:20px}
+.deviceLayoutDialog[open]{display:grid;gap:14px}
+.deviceLayoutDialog::backdrop{background:#02070bcc}
+.deviceLayoutDialog h2,.deviceLayoutDialog p{margin:0;line-height:1.45}
+.deviceLayoutDialog select,.deviceLayoutDialog button{min-height:48px}
+.deviceLayoutDialog [data-layout-status]:empty{display:none}
+html.isMobile .deviceLayoutButton{display:none!important}
+html.isMobile .desktop363HeaderTitle{display:flex!important;flex:1;min-width:0}
+html.isMobile .desktop363HeaderTitle #title{font-size:1rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html.isMobile .desktop363HeaderTitle #status,html.isMobile .mobile364HeaderBrand b{display:none!important}
+html.isMobile .mobile364HeaderBrand{flex-shrink:0}
+html.isMobile .headerActions{min-width:0;gap:6px}
+html.isMobile .profileBadge{min-height:44px;max-width:36vw}
+html.isMobile .desktop363ProfileName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+html.isMobile .mobileMoreGrid button{min-height:48px;overflow-wrap:anywhere}
+html.isMobile .mobileBottomNav button[aria-current="page"]{box-shadow:inset 0 2px #72d6ff}
+html.isMobile .mobile371ChannelText{overflow-wrap:anywhere}
+html.isMobile .mobileCollection .card{flex-wrap:wrap}
+html.isMobile .mobileCollectionPlay{min-width:0;overflow-wrap:anywhere}
+html.isTablet:not(.isTV) #app > aside nav button{font-size:.77rem!important;line-height:1.3!important;white-space:normal!important;text-align:center;min-height:56px!important;overflow-wrap:anywhere}
+html.isTablet:not(.isTV) #app > aside nav button::first-letter{font-size:inherit!important}
+html.isTablet:not(.isTV) .desktop363HeaderSearch{min-width:0}
+html.isTablet:not(.isTV) .tablet365Section>header button{min-height:44px}
+html.isTablet:not(.isTV) .mobileBottomNav{grid-template-columns:repeat(var(--nav-columns,5),minmax(0,1fr))!important}
+html.isTablet body.mobileSheetOpen{overflow:hidden!important}
+html.isTV .tvLauncherPanel{max-height:88vh;overflow:auto}
+html.isTV .tvLauncherGrid{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}
+html.isTV .tvLauncherGrid button{min-height:70px;padding:14px;min-width:0;overflow-wrap:anywhere}
+html.isTV .tvLauncherGrid button span{font-size:1.35rem}
+html.isTV .tvLauncherGrid button b{font-size:1rem}
+html.isTV .tvLauncherPanel:focus-within{scroll-padding:14px}
+html.isTV .deviceLayoutDialog button:focus-visible,html.isTV .deviceLayoutDialog select:focus-visible{outline:4px solid #82ddff;outline-offset:4px}
+html.tvProductExperience body{cursor:auto}
+@media(min-width:720px) and (max-width:900px) and (orientation:portrait){
+  html.isTablet .deviceLayoutButton{display:none!important}
+}
+@media(min-width:720px) and (max-width:1179px){
+  html.isTV #app{grid-template-columns:220px minmax(0,1fr)!important}
+  html.isTV #app > aside{width:220px!important;display:flex!important}
+  html.isTV #app > aside nav button{font-size:1rem!important;text-align:left;display:flex!important}
+  html.isTV #app > aside nav button.hidden,html.isTV #app > aside nav button.navConfigHidden{display:none!important}
+  html.isTV .mobileBottomNav{display:none!important}
+}
+@media(prefers-reduced-motion:reduce){
+  html.isTV button:focus-visible,html.isTV [tabindex]:focus-visible{transform:none!important;transition:none!important}
+}
+
+/* Home uses the same content on every device, with rails sized for the
+   actual interaction mode rather than raw viewport width. */
+.homeExperience3 .hx3Hero h1{white-space:normal;overflow-wrap:anywhere;line-height:1.1}
+.homeExperience3 .hx3HeroContent{min-width:0;width:100%}
+.homeExperience3 .hx3Search{display:flex;flex-wrap:wrap;min-width:0}
+.homeExperience3 .hx3Search input{min-width:0;width:auto;flex:1 1 200px}
+.homeExperience3 .hx3SectionHead{flex-wrap:wrap;gap:8px}
+.homeExperience3 .hx3SectionHead button{min-height:44px}
+.homeExperience3 .hx3CardBody b{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.4}
+.homeExperience3 .hx3Rail{padding:10px 10px 16px;scroll-padding-inline:10px}
+.homeExperience3 .hx3Rail--continue,.homeExperience3 .hx3Rail--live{grid-auto-columns:clamp(210px,25vw,320px)}
+.homeExperience3 .hx3-continue .hx3Artwork{aspect-ratio:16/9}
+.homeExperience3.mtv-device-mobile .hx3Rail{grid-auto-columns:clamp(126px,42vw,190px);gap:10px}
+.homeExperience3.mtv-device-mobile .hx3Rail--continue,.homeExperience3.mtv-device-mobile .hx3Rail--live{grid-auto-columns:clamp(200px,76vw,290px)}
+.homeExperience3.mtv-device-mobile .hx3Hero{min-height:0}
+.homeExperience3.mtv-device-mobile .hx3HeroContent{padding:20px 16px}
+.homeExperience3.mtv-device-mobile .hx3Hero h1{font-size:clamp(1.45rem,6vw,2rem)}
+.homeExperience3.mtv-device-mobile .hx3HeroActions button{flex:1;min-height:48px}
+.homeExperience3.mtv-device-tablet .hx3Rail{grid-auto-columns:clamp(145px,18vw,220px)}
+.homeExperience3.mtv-device-tablet .hx3Rail--continue,.homeExperience3.mtv-device-tablet .hx3Rail--live{grid-auto-columns:clamp(220px,32vw,340px)}
+.homeExperience3.mtv-device-tablet .hx3HeroActions button{min-height:48px}
+.homeExperience3.mtv-device-tv .hx3Rail{padding:18px 18px 24px;scroll-padding-inline:18px}
+.homeExperience3.mtv-device-tv .hx3Rail--continue,.homeExperience3.mtv-device-tv .hx3Rail--live{grid-auto-columns:340px}
+.homeExperience3.mtv-device-tv .hx3CardBody{font-size:1.12rem}
+.homeExperience3.mtv-device-tv .hx3SectionHead button{min-height:54px}
+@media(min-width:720px) and (orientation:landscape){
+  .homeExperience3.mtv-device-mobile .hx3Rail{grid-auto-columns:clamp(126px,23vw,180px)}
+  .homeExperience3.mtv-device-mobile .hx3Rail--continue,.homeExperience3.mtv-device-mobile .hx3Rail--live{grid-auto-columns:clamp(200px,42vw,300px)}
+}
