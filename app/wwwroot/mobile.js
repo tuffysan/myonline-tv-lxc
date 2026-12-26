@@ -133,11 +133,32 @@ renderMobile371Channels=function(){
   const stage=$('.mobile371PlayerStage'),anchor=document.createElement('div');anchor.className='mobilePlayerAnchor';stage.before(anchor);
   const restore=document.createElement('button');restore.className='btn mobileRestorePlayer';restore.textContent='Expand player';
   restore.onclick=()=>{stage.classList.remove('isMini');anchor.scrollIntoView({block:'start'});};stage.append(restore);
-  mobilePlayerObserver=new IntersectionObserver(entries=>{
-    const above=entries[0].boundingClientRect.top<0;
-    stage.classList.toggle('isMini',above&&!!stage.querySelector('video')&&!document.fullscreenElement);
-  },{threshold:0,rootMargin:'-64px 0px 0px 0px'});
-  mobilePlayerObserver.observe(anchor);
+  // The player can start after its anchor has already scrolled off screen.
+  // Re-evaluate on scroll and video replacement, not only intersection changes.
+  let frame=0;
+  const refresh=()=>{
+    if(frame)return;
+    frame=requestAnimationFrame(()=>{
+      frame=0;
+      if(!anchor.isConnected){cleanup();return}
+      stage.classList.toggle('isMini',anchor.getBoundingClientRect().top<0&&!!stage.querySelector('video')&&!document.fullscreenElement);
+    });
+  };
+  const observer=new IntersectionObserver(refresh);
+  const playerChanges=new MutationObserver(refresh);
+  function cleanup(){
+    observer.disconnect();playerChanges.disconnect();
+    window.removeEventListener('scroll',refresh,true);window.removeEventListener('resize',refresh);
+    document.removeEventListener('fullscreenchange',refresh);
+    if(frame){cancelAnimationFrame(frame);frame=0}
+  }
+  window.addEventListener('scroll',refresh,{capture:true,passive:true});
+  window.addEventListener('resize',refresh,{passive:true});
+  document.addEventListener('fullscreenchange',refresh);
+  observer.observe(anchor);
+  playerChanges.observe(stage.querySelector('#playerWrap'),{childList:true,subtree:true});
+  mobilePlayerObserver={disconnect:cleanup};
+  refresh();
 };
 
 let mobileCollectionKind='continue',mobileCollectionSort='recent';
