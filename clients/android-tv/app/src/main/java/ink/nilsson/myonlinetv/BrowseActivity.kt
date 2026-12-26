@@ -2,6 +2,8 @@ package ink.nilsson.myonlinetv
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
+import androidx.core.widget.doAfterTextChanged
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import ink.nilsson.myonlinetv.databinding.ActivityBrowseBinding
@@ -9,6 +11,8 @@ import org.json.JSONArray
 import kotlin.concurrent.thread
 
 class BrowseActivity: AppCompatActivity() {
+    private var allRows:List<TvItem> = emptyList()
+    private var loaded = false
     private lateinit var b: ActivityBrowseBinding
     private val api=MyOnlineApi()
     private val adapter=TvItemAdapter(mutableListOf()) { openItem(it) }
@@ -24,14 +28,21 @@ class BrowseActivity: AppCompatActivity() {
         mode=intent.getStringExtra("mode") ?: "live"
         b.list.layoutManager=LinearLayoutManager(this)
         b.list.adapter=adapter
+        b.searchInput.doAfterTextChanged { if(loaded) filterRows() }
         b.title.text=mode.replaceFirstChar { it.uppercase() }
         b.status.text="Loading…"
+        b.retryButton.setOnClickListener { load() }
         load()
     }
 
     private fun finishAndReturn():String { finish(); return "" }
 
     private fun load() {
+        loaded = false
+        b.retryButton.visibility = View.GONE
+        b.searchInput.isEnabled = false
+        b.status.text = "Loading…"
+        adapter.replace(emptyList())
         thread {
             try {
                 val providers=api.providers(server)
@@ -46,13 +57,26 @@ class BrowseActivity: AppCompatActivity() {
                     else -> emptyList()
                 }
                 runOnUiThread {
-                    b.status.text="${chosen.name} · ${rows.size} items"
-                    adapter.replace(rows)
+                    allRows = rows
+                    loaded = true
+                    b.searchInput.isEnabled = true
+                    filterRows()
                     if(rows.isNotEmpty()) b.list.requestFocus()
                 }
             } catch(e:Exception) {
-                runOnUiThread { b.status.text="Error: ${e.message}" }
+                runOnUiThread { b.status.text="Could not load items: ${e.message}"; b.retryButton.visibility = View.VISIBLE; b.retryButton.requestFocus() }
             }
+        }
+    }
+
+    private fun filterRows() {
+        val query = b.searchInput.text.toString().trim()
+        val rows = allRows.filter { it.title.contains(query, ignoreCase = true) || it.subtitle.contains(query, ignoreCase = true) }
+        adapter.replace(rows)
+        b.status.text = when {
+            allRows.isEmpty() -> "No items available"
+            rows.isEmpty() -> "No matching items"
+            else -> "${rows.size} of ${allRows.size} items"
         }
     }
 

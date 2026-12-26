@@ -4,6 +4,8 @@ struct MoviesView: View {
     @EnvironmentObject var session: AppSession
     @State private var items: [MediaItem] = []
     @State private var search = ""
+    @State private var isLoading = true
+    @State private var loadError: String?
     @State private var playerItem: PlayerRoute?
 
     var filtered: [MediaItem] {
@@ -14,6 +16,16 @@ struct MoviesView: View {
         NavigationStack {
             VStack {
                 TextField("Search movies", text: $search).padding(.horizontal, 40)
+                if isLoading {
+                    ProgressView("Loading…").frame(maxHeight: .infinity)
+                } else if let loadError {
+                    VStack(spacing: 20) {
+                        Text(loadError).foregroundStyle(.secondary)
+                        Button("Try again") { Task { await load() } }
+                    }.frame(maxHeight: .infinity)
+                } else if filtered.isEmpty {
+                    ContentUnavailableView(search.isEmpty ? "Nothing available" : "No results", systemImage: "magnifyingglass", description: Text(search.isEmpty ? "Choose another source in Settings." : "Try a different search."))
+                } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 30)], spacing: 35) {
                         ForEach(filtered) { item in
@@ -23,17 +35,27 @@ struct MoviesView: View {
                         }
                     }.padding(45)
                 }
+                }
             }
             .navigationTitle("Movies")
-            .task { await load() }
+            .task(id: session.selectedProvider?.id) { await load() }
             .fullScreenCover(item: $playerItem) { route in PlayerView(route: route) }
         }
     }
 
     func load() async {
+        isLoading = true
+        loadError = nil
+        items = []
+        defer { if !Task.isCancelled { isLoading = false } }
         guard let p = session.selectedProvider, p.type == "xtream" else { items = []; return }
-        do { items = try await APIClient.shared.request(server: session.server, path: "/api/vod/\(p.id.urlEncoded)/items?categoryId=") }
-        catch { session.errorMessage = error.localizedDescription }
+        do {
+            let result: [MediaItem] = try await APIClient.shared.request(server: session.server, path: "/api/vod/\(p.id.urlEncoded)/items?categoryId=")
+            guard !Task.isCancelled, session.selectedProvider?.id == p.id else { return }
+            items = result
+        } catch {
+            if !Task.isCancelled { loadError = "Could not load this source. Try again." }
+        }
     }
 
     func play(_ item: MediaItem) async {

@@ -362,7 +362,11 @@ async function enterApp(st){
   await loadNavigationConfig();
   const onboarding=await api('/api/onboarding/status').catch(()=>({required:false}));
   if(onboarding.required){await firstLoginGuide(onboarding);return}
-  show('home');
+  // PWA shortcuts may open only configured destinations available to this profile.
+  const requested=new URLSearchParams(location.search).get('view');
+  const shortcut=['live','guide','recordings'].includes(requested)&&mobileNavigationItems().some(b=>b.dataset.view===requested)?requested:'home';
+  if(requested){const url=new URL(location.href);url.searchParams.delete('view');history.replaceState(history.state,'',url);}
+  show(shortcut);
 }
 $('#logout').onclick=async()=>{await api('/api/auth/logout',{method:'POST'});await authGate()};
 document.querySelectorAll('nav button[data-view]').forEach(b=>b.onclick=()=>show(b.dataset.view));
@@ -713,7 +717,7 @@ async function ensureProvider(type){
 
 function providerSelect(type){
   const rows=type?providers.filter(p=>p.type===type):providers;
-  return `<select id=provider>${rows.map(p=>`<option value="${p.id}" ${p.id===currentProvider?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`;
+  return `<select id=provider aria-label="Media source">${rows.map(p=>`<option value="${escAttr(p.id)}" ${p.id===currentProvider?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`;
 }
 
 
@@ -810,32 +814,42 @@ function mobile371Quality(c){
 }
 function mobile371OpenGroups(){
   let sheet=$('#mobileLiveGroupSheet');
-  if(sheet){sheet.remove();return;}
+  if(sheet){sheet.querySelector('header button')?.click();return;}
   const groups=[...new Set(channels.map(x=>x.group).filter(Boolean).filter(g=>!channelPrefs.hiddenGroups.includes(g)))].sort();
   sheet=document.createElement('div');sheet.id='mobileLiveGroupSheet';sheet.className='mobile371Sheet';
   const selected=$('#group')?.value||'';
   const choices=[['','All channels'],['__favorites','★ Favourites'],['__recent','↻ Recently watched'],['__now','● On now'],...groups.map(g=>[g,g])];
-  sheet.innerHTML=`<button class=mobile371SheetBackdrop aria-label="Close"></button><section><div class=mobile371SheetHandle></div><header><h2>Channel groups</h2><button class=round aria-label="Close">×</button></header><div class=mobile371GroupList>${choices.map(([v,n])=>`<button data-group="${escAttr(v)}" class="${v===selected?'active':''}"><span>${esc(n)}</span><small>${v&&!v.startsWith('__')?channels.filter(c=>c.group===v&&!isChannelHidden(c)).length:''}</small></button>`).join('')}</div></section>`;
+  const trigger=document.activeElement;
+  sheet.setAttribute('role','dialog');sheet.setAttribute('aria-modal','true');sheet.setAttribute('aria-labelledby','channelGroupsTitle');
+  sheet.innerHTML=`<button class=mobile371SheetBackdrop tabindex="-1" aria-label="Close"></button><section><div class=mobile371SheetHandle></div><header><h2 id=channelGroupsTitle>Channel groups</h2><button class=round aria-label="Close groups">×</button></header><label class=channelGroupSearch>Search groups<input type=search id=channelGroupSearch placeholder="Find a channel group"></label><div class=mobile371GroupList>${choices.map(([v,n])=>`<button data-group="${escAttr(v)}" class="${v===selected?'active':''}" aria-pressed="${v===selected}"><span>${esc(n)}</span><small>${v&&!v.startsWith('__')?channels.filter(c=>c.group===v&&!isChannelHidden(c)).length:''}</small></button>`).join('')}</div></section>`;
   document.body.appendChild(sheet);document.body.classList.add('mobileSheetOpen');
-  const close=()=>{sheet.remove();document.body.classList.remove('mobileSheetOpen')};
+  const close=()=>{sheet.remove();document.body.classList.remove('mobileSheetOpen');if(trigger?.isConnected)trigger.focus({preventScroll:true})};
   sheet.querySelector('.mobile371SheetBackdrop').onclick=close;sheet.querySelector('header button').onclick=close;
-  sheet.querySelectorAll('[data-group]').forEach(b=>b.onclick=()=>{const sel=$('#group');if(sel)sel.value=b.dataset.group;renderFilter();const label=$('#mobile371GroupLabel');if(label)label.textContent=b.querySelector('span').textContent;close()});
+  const search=sheet.querySelector('#channelGroupSearch');
+  search.oninput=()=>{const q=search.value.trim().toLowerCase();sheet.querySelectorAll('[data-group]').forEach(b=>b.hidden=!b.textContent.toLowerCase().includes(q))};
+  sheet.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();return}
+    if(e.key==='Tab'){const choices=[...sheet.querySelectorAll('section button:not([hidden]),section input')];if(e.shiftKey&&document.activeElement===choices[0]){e.preventDefault();choices.at(-1)?.focus()}else if(!e.shiftKey&&document.activeElement===choices.at(-1)){e.preventDefault();choices[0]?.focus()}}
+  });
+  sheet.querySelectorAll('[data-group]').forEach(b=>b.onclick=()=>{mobileLiveQuickFilter(b.dataset.group);close()});
+  (sheet.querySelector('button.active')||sheet.querySelector('header button'))?.focus();
 }
 function renderMobile371Channels(){
   const groups=[...new Set(channels.map(x=>x.group).filter(Boolean).filter(g=>!channelPrefs.hiddenGroups.includes(g)))].sort();
   content.innerHTML=`<div class=mobile371Live>
     <section class=mobile371PlayerStage><div id=playerWrap class=livePlayerWrap><div class=liveEmptyState><div class=liveEmptyIcon>▶</div><h2>Live TV</h2><p>Choose a channel below to start watching.</p></div></div><div id=liveDetails class=liveDetailsPanel></div></section>
-    <div class=mobile371LiveTools><button class=mobile371GroupButton onclick="mobile371OpenGroups()"><span>Groups</span><b id=mobile371GroupLabel>All channels</b><i>⌄</i></button><label class=mobile371LiveSearch><span>⌕</span><input id=q placeholder="Search channels"></label><button class=mobile371Fullscreen id=liveFullscreenQuick title="Fullscreen">⛶</button></div>
+    <div class=mobile371LiveTools><label class=mobileLiveProvider>Source ${providerSelect()}</label><button class=mobile371GroupButton aria-haspopup=dialog onclick="mobile371OpenGroups()"><span>Groups</span><b id=mobile371GroupLabel>All channels</b><i>⌄</i></button><label class=mobile371LiveSearch><span>⌕</span><input id=q type=search aria-label="Search channels" placeholder="Search channels"></label><button class=mobile371Fullscreen id=liveFullscreenQuick title="Fullscreen">⛶</button></div>
     <select id=group class=mobile371HiddenSelect><option value="">All channels</option><option value="__favorites">Favourites</option><option value="__recent">Recent</option><option value="__now">On now</option>${groups.map(g=>`<option>${esc(g)}</option>`).join('')}</select>
     <div class=mobile371ChannelHeading><h2>Channels</h2><span id=liveChannelCount></span></div><div id=chan class=mobile371ChannelList></div>
   </div>`;
-  $('#q').oninput=renderFilter;$('#group').onchange=renderFilter;$('#liveFullscreenQuick').onclick=toggleLiveFullscreen;renderFilter();
+  $('#provider').onchange=async e=>{destroyPlayer();liveCurrentChannel=null;liveSelectedIndex=0;currentProvider=e.target.value;await live()};
+  $('#q').oninput=renderFilter;$('#group').onchange=()=>mobileLiveQuickFilter($('#group').value);$('#liveFullscreenQuick').onclick=toggleLiveFullscreen;renderFilter();
 }
 function renderChannels(){
   if(document.body?.dataset?.clientMode==='mobile'){renderMobile371Channels();return}
   content.innerHTML=`<div class="toolbar liveToolbar">
     ${providerSelect()}
-    <input id=q placeholder="Search channels">
+    <input id=q type=search aria-label="Search channels" placeholder="Search channels">
     <select id=group>
       <option value="">All channels</option>
       <option value="__favorites">★ Favourites</option>
@@ -945,7 +959,7 @@ function renderFilter(){
 
   liveVisibleRows=rows.slice(0,800);
   liveSelectedIndex=Math.min(liveSelectedIndex,Math.max(0,liveVisibleRows.length-1));
-  const count=$('#liveChannelCount');if(count)count.textContent=`${liveVisibleRows.length}`;
+  const count=$('#liveChannelCount');if(count)count.textContent=`${liveVisibleRows.length} channels`;
 
   $('#chan').innerHTML=liveVisibleRows.map((c,i)=>{
     const pg=liveProgramFor(c);
@@ -971,6 +985,7 @@ function renderFilter(){
       </div>
     </article>`}).join('');
 
+  if(!liveVisibleRows.length){$('#chan').innerHTML='<div class="channelEmptyState" role="status"><h3>No matching channels</h3><p>Try a different search, source or group.</p><button class="btn" type="button" id="resetChannelFilters">Show all channels</button></div>';$('#resetChannelFilters').onclick=()=>{$('#q').value='';if(document.body.dataset.clientMode==='mobile')mobileLiveQuickFilter('');else{$('#group').value='';renderFilter()}}}
   const selected=liveVisibleRows[liveSelectedIndex];
   if(selected)updateLiveDetails(selected);
 
@@ -1557,7 +1572,7 @@ function unifiedPlayerMarkup(name,withStatus=true){
           <button id="mediaPlayPause" class="mediaControlButton" type="button" aria-label="Play or pause">▶</button>
           <button id="mediaBack10" class="mediaControlButton mediaSkipButton" type="button" aria-label="Back 10 seconds">↶<small>10</small></button>
           <button id="mediaForward10" class="mediaControlButton mediaSkipButton" type="button" aria-label="Forward 10 seconds">↷<small>10</small></button>
-          <span id="mediaCurrentTime">00:00</span><span class="mediaTimeSeparator">/</span><span id="mediaTotalTime">--:--</span>
+          <span class="mediaTimeReadout"><span id="mediaCurrentTime">00:00</span><span class="mediaTimeSeparator"> / </span><span id="mediaTotalTime">--:--</span></span>
           <div class="mediaControlSpacer"></div>
           <span class="mediaNowPlaying">${esc(name)}</span>
           <button id="mediaMute" class="mediaControlButton" type="button" aria-label="Mute or unmute">🔊</button>
@@ -1584,9 +1599,9 @@ function installUnifiedPlayerChrome(video){
   const back10=card.querySelector('#mediaBack10'),forward10=card.querySelector('#mediaForward10');
   const mute=card.querySelector('#mediaMute'),volume=card.querySelector('#mediaVolume'),rate=card.querySelector('#mediaPlaybackRate');
   let hideTimer=null;
-  const sync=()=>{const icon=video.paused?'▶':'❚❚';if(play)play.textContent=icon;if(center)center.textContent=icon;card.classList.toggle('isPaused',video.paused)};
+  const sync=()=>{const icon=video.paused?'▶':'❚❚',label=video.paused?'Play':'Pause';for(const button of [play,center])if(button){button.textContent=icon;button.setAttribute('aria-label',label)}card.classList.toggle('isPaused',video.paused)};
   const hide=()=>{
-    if(video.paused)return;
+    if(video.paused||card.querySelector('.mediaPlayerChrome')?.contains(document.activeElement)||document.activeElement===center)return;
     card.classList.remove('controlsVisible');
     card.classList.add('controlsAutoHidden');
   };
@@ -1604,7 +1619,7 @@ function installUnifiedPlayerChrome(video){
   const skip=seconds=>{const absoluteTarget=safeMediaPosition(video)+seconds;if(typeof video._myOnlineTvSeekAbsolute==='function')video._myOnlineTvSeekAbsolute(absoluteTarget);else video.currentTime=Math.max(0,Math.min(Number.isFinite(video.duration)?video.duration:Infinity,video.currentTime+seconds));show()};
   back10?.addEventListener('click',e=>{e.stopPropagation();skip(-10)});
   forward10?.addEventListener('click',e=>{e.stopPropagation();skip(10)});
-  const syncVolume=()=>{if(volume)volume.value=String(video.muted?0:video.volume);if(mute)mute.textContent=(video.muted||video.volume===0)?'🔇':video.volume<.5?'🔉':'🔊'};
+  const syncVolume=()=>{if(volume)volume.value=String(video.muted?0:video.volume);if(mute){mute.textContent=(video.muted||video.volume===0)?'🔇':video.volume<.5?'🔉':'🔊';mute.setAttribute('aria-label',video.muted||video.volume===0?'Unmute':'Mute')}};
   mute?.addEventListener('click',e=>{e.stopPropagation();video.muted=!video.muted;syncVolume();show()});
   volume?.addEventListener('input',e=>{e.stopPropagation();video.volume=Math.max(0,Math.min(1,Number(volume.value)||0));video.muted=video.volume===0;syncVolume();show()});
   rate?.addEventListener('change',e=>{e.stopPropagation();video.playbackRate=Number(rate.value)||1;show()});
@@ -1612,6 +1627,8 @@ function installUnifiedPlayerChrome(video){
   stage?.addEventListener('click',e=>{if(e.target===stage||e.target===video){toggle();show()}});
   stage?.addEventListener('dblclick',e=>{if(e.target===stage||e.target===video){e.preventDefault();toggleFullscreen()}});
   for(const ev of ['mousemove','pointermove','pointerdown','touchstart'])stage?.addEventListener(ev,show,{passive:true});
+  card.addEventListener('focusin',show);
+  card.addEventListener('focusout',show);
   card.addEventListener('keydown',e=>{if(e.defaultPrevented||e.target.matches('button,a,input,select,textarea')||(document.documentElement.classList.contains('isTV')&&e.target!==video))return;if(e.key===' '||e.key==='k'){e.preventDefault();toggle();show()}else if(e.key==='f'){e.preventDefault();toggleFullscreen()}else if(e.key==='ArrowRight'){e.preventDefault();skip(10)}else if(e.key==='ArrowLeft'){e.preventDefault();skip(-10)}});
   video.addEventListener('play',()=>{sync();show()});video.addEventListener('pause',()=>{sync();show()});video.addEventListener('ended',sync);
   document.addEventListener('fullscreenchange',()=>{
@@ -2059,7 +2076,7 @@ async function movies(){
   try{
     const cats=await api(`/api/vod/${currentProvider}/categories`);
     content.innerHTML=`<div class="mediaExperienceHead"><div><span class=kicker>MOVIES</span><h1>Movies</h1><p>Browse, search and continue your movie library.</p></div></div>
-      <div class="toolbar mediaToolbar">${providerSelect('xtream')}<select id=category><option value="">All categories</option>${cats.map(c=>`<option value="${escAttr(c.id)}">${esc(c.name)}</option>`).join('')}</select><input id=mediaq placeholder="Search movies"><select id=movieSort><option value="name">Title</option><option value="year">Newest</option><option value="rating">Rating</option></select><button class=btn id=refreshMovies>Refresh</button><span id=moviesStatus class=muted></span></div><div id=mediaPlayer></div><div id=movieDetailHost></div><div id=mediaGrid class="posterGrid mediaExperienceGrid"></div>`;
+      <div class="toolbar mediaToolbar">${providerSelect('xtream')}<select id=category aria-label="Category"><option value="">All categories</option>${cats.map(c=>`<option value="${escAttr(c.id)}">${esc(c.name)}</option>`).join('')}</select><input id=mediaq type=search aria-label="Search movies" placeholder="Search movies"><select id=movieSort aria-label="Sort movies"><option value="name">Title</option><option value="year">Newest</option><option value="rating">Rating</option></select><button class=btn id=refreshMovies>Refresh</button><span id=moviesStatus class=muted></span></div><div id=mediaPlayer></div><div id=movieDetailHost></div><div id=mediaGrid class="posterGrid mediaExperienceGrid"></div>`;
     $('#provider').onchange=async e=>{currentProvider=e.target.value;await movies()};
     $('#category').onchange=loadMovies;$('#mediaq').oninput=debounce(filterMedia);$('#movieSort').onchange=filterMedia;$('#refreshMovies').onclick=refreshMovies;
     await loadMovies();
@@ -2083,7 +2100,7 @@ function filterMedia(){
   const q=($('#mediaq')?.value||'').trim().toLowerCase(),sort=$('#movieSort')?.value||'name';
   const rows=mediaSortRows(mediaItems.filter(x=>!q||String(x.name||'').toLowerCase().includes(q)||String(x.genre||'').toLowerCase().includes(q)),sort).slice(0,1000);
   if(!rows.length){$('#mediaGrid').innerHTML=`<div class=card>${mediaItems.length?'No movies match the current search.':'No movies were returned by the provider for this selection.'}</div>`;return}
-  $('#mediaGrid').innerHTML=rows.map(m=>{const mid=`iptv-movie:${currentProvider}:${m.id}`;return `<article class="posterCard mediaPosterCard" tabindex="0" onclick='movieDetails(${JSON.stringify(m.id)})' onkeydown="if(event.key==='Enter')this.click()">${m.poster?`<img loading=lazy decoding=async src="${escAttr(m.poster)}">`:'<div class=posterPlaceholder>▶</div>'}<div class=posterBody><b>${esc(m.name)}</b><small>${esc(m.year||'')} ${m.rating?'· ★ '+esc(m.rating):''}</small><small>${esc(m.genre||'')}</small><div class=mediaCardBadges>${isMediaWatched(mid)?'<span class=watchedBadge>✓ Watched</span>':''}${isMediaFav('movie',m.id)?'<span class=favouriteBadge>★</span>':''}</div><div class="row mediaCardActions"><button class="btn primaryBtn" onclick='event.stopPropagation();playMovie(${JSON.stringify(m.id)},${JSON.stringify(m.name)})'>▶ Play</button><button class=btn onclick='event.stopPropagation();toggleMediaFav("movie",${JSON.stringify(m)})'>${isMediaFav('movie',m.id)?'★':'☆'}</button></div></div></article>`}).join('');
+  $('#mediaGrid').innerHTML=rows.map(m=>{const mid=`iptv-movie:${currentProvider}:${m.id}`;return `<article class="posterCard mediaPosterCard" tabindex="0" onclick='movieDetails(${JSON.stringify(m.id)})' onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();this.click()}">${m.poster?`<img loading=lazy decoding=async src="${escAttr(m.poster)}">`:'<div class=posterPlaceholder>▶</div>'}<div class=posterBody><b>${esc(m.name)}</b><small>${esc(m.year||'')} ${m.rating?'· ★ '+esc(m.rating):''}</small><small>${esc(m.genre||'')}</small><div class=mediaCardBadges>${isMediaWatched(mid)?'<span class=watchedBadge>✓ Watched</span>':''}${isMediaFav('movie',m.id)?'<span class=favouriteBadge>★</span>':''}</div><div class="row mediaCardActions"><button class="btn primaryBtn" onclick='event.stopPropagation();playMovie(${JSON.stringify(m.id)},${JSON.stringify(m.name)})'>▶ Play</button><button class=btn onclick='event.stopPropagation();toggleMediaFav("movie",${JSON.stringify(m)})'>${isMediaFav('movie',m.id)?'★':'☆'}</button></div></div></article>`}).join('');
 }
 function movieDetails(id){
   const m=mediaItems.find(x=>String(x.id)===String(id));if(!m)return;
@@ -2098,7 +2115,7 @@ async function series(){
   content.innerHTML='<div class=card>Loading series…</div>';
   try{
     const cats=await api(`/api/series/${currentProvider}/categories`);
-    content.innerHTML=`<div class="mediaExperienceHead"><div><span class=kicker>SERIES</span><h1>Series</h1><p>Seasons, episodes and watch progress in one place.</p></div></div><div class="toolbar mediaToolbar">${providerSelect('xtream')}<select id=category><option value="">All categories</option>${cats.map(c=>`<option value="${escAttr(c.id)}">${esc(c.name)}</option>`).join('')}</select><input id=seriesq placeholder="Search series"><select id=seriesSort><option value="name">Title</option><option value="year">Newest</option><option value="rating">Rating</option></select><button class=btn id=refreshSeries>Refresh</button><span id=seriesStatus class=muted></span></div><div id=mediaPlayer></div><div id=seriesContent></div>`;
+    content.innerHTML=`<div class="mediaExperienceHead"><div><span class=kicker>SERIES</span><h1>Series</h1><p>Seasons, episodes and watch progress in one place.</p></div></div><div class="toolbar mediaToolbar">${providerSelect('xtream')}<select id=category aria-label="Category"><option value="">All categories</option>${cats.map(c=>`<option value="${escAttr(c.id)}">${esc(c.name)}</option>`).join('')}</select><input id=seriesq type=search aria-label="Search series" placeholder="Search series"><select id=seriesSort aria-label="Sort series"><option value="name">Title</option><option value="year">Newest</option><option value="rating">Rating</option></select><button class=btn id=refreshSeries>Refresh</button><span id=seriesStatus class=muted></span></div><div id=mediaPlayer></div><div id=seriesContent></div>`;
     $('#provider').onchange=async e=>{currentProvider=e.target.value;await series()};
     $('#category').onchange=loadSeries;$('#seriesq').oninput=debounce(filterSeries);$('#seriesSort').onchange=filterSeries;$('#refreshSeries').onclick=refreshSeries;
     await loadSeries();
@@ -3681,7 +3698,7 @@ async function cancelRecording(id){await jpost('/api/recordings/'+id+'/cancel',{
 async function deleteRecording(id){if(!confirm('Remove recording and its stored file?'))return;await api('/api/recordings/'+id,{method:'DELETE'});recordingsView()}
 
 async function searchView(){
-  content.innerHTML=`<div class=hero><span class=kicker>SEARCH 2.0</span><h2>Search everything</h2><p class=muted>Movies, series, media libraries, DVR recordings and Live TV.</p><div class=row><input id=globalq placeholder="Search all sources"><button class=btn id=globalSearchBtn>Search</button></div></div><div id=globalSearchResults></div>`;
+  content.innerHTML=`<div class=hero><span class=kicker>SEARCH</span><h2>Search everything</h2><p class=muted>Movies, series, media libraries, DVR recordings and Live TV.</p><div class=row><input id=globalq type=search aria-label="Search all sources" placeholder="Search all sources"><button class=btn id=globalSearchBtn>Search</button></div></div><div id=globalSearchResults></div>`;
   const run=async()=>{
     const q=$('#globalq').value.trim().toLowerCase();if(!q){$('#globalSearchResults').innerHTML='';return}
     $('#globalSearchResults').innerHTML='<div class=card>Searching…</div>';
@@ -6050,11 +6067,14 @@ function renderHomeExperience3({unifiedMovies=[],unifiedSeries=[],continueItems=
  const hero=homeExperience3Hero(unifiedMovies,unifiedSeries,[]), favs=getMediaFavs().slice(0,16);
  const recent=[...unifiedMovies,...unifiedSeries].filter(x=>x.addedAt).sort((a,b)=>new Date(b.addedAt)-new Date(a.addedAt)).slice(0,18);
  const live=homeLiveNow.slice(0,14).map(x=>({...x.channel,channel:x.channel,program:x.program,subtitle:x.program?.title||''}));
+ const allowed=new Set(mobileNavigationItems().map(b=>b.dataset.view));
+ const shortcuts=[['live','▣','Live TV'],['guide','▤','Guide'],['movies','▶','Movies'],['series','▦','Series']].filter(([view])=>allowed.has(view));
  content.innerHTML=`<div class="homeExperience3 mtv-device-${experience19Device()}" data-home-version="${HOME_EXPERIENCE_3_VERSION}">
- <section class=hx3Hero${hero.image?` style="--hx3-hero-image:url('${escAttr(hero.image)}')"`:''}><div class=hx3HeroShade></div><div class=hx3HeroContent><span class=hx3Eyebrow>${esc(hero.eyebrow)}</span><h1>${esc(hero.title)}</h1><p>${esc(hero.subtitle)}</p><div class=hx3HeroActions><button class="btn primaryBtn" onclick='${hero.action}'>${esc(hero.label)}</button><button class=btn onclick="show('guide')">▤ Guide</button></div><div class=hx3Search><input id=homeSearch aria-label="Search MyOnlineTV" placeholder="Search movies, series, channels…"><button class=btn id=homeSearchButton>Search</button></div></div></section>
- ${continueItems?.length?homeExperience3Rail('Continue Watching',continueItems.slice(0,16),'continue','<button class="linkButton continueClearButton" onclick="clearContinueWatching()">Clear Continue Watching</button>'):'<section class="hx3Section hx3ContinueEmpty"><div class=hx3SectionHead><h2>Continue Watching</h2></div><p>Start a movie or episode and it will appear here.</p></section>'}
+ <section class=hx3Hero${hero.image?` style="--hx3-hero-image:url('${escAttr(hero.image)}')"`:''}><div class=hx3HeroShade></div><div class=hx3HeroContent><span class=hx3Eyebrow>${esc(hero.eyebrow)}</span><h1>${esc(hero.title)}</h1><p>${esc(hero.subtitle)}</p><div class=hx3HeroActions><button class="btn primaryBtn" onclick='${hero.action}'>${esc(hero.label)}</button><button class=btn onclick="openMobileCollection('favourites')">☆ My List</button></div><div class=hx3Search><input id=homeSearch aria-label="Search MyOnlineTV" placeholder="Search movies, series, channels…"><button class=btn id=homeSearchButton>Search</button></div></div></section>
+ ${shortcuts.length?`<div class="homeShortcuts" role="navigation" aria-label="Watch options">${shortcuts.map(([view,icon,label])=>`<button class="homeShortcut" onclick="show('${view}')"><span aria-hidden="true">${icon}</span><b>${label}</b></button>`).join('')}</div>`:''}
+ ${continueItems?.length?homeExperience3Rail('Continue Watching',continueItems.slice(0,16),'continue','<div class="homeSectionActions"><button class="linkButton" onclick="openMobileCollection(\'continue\')">See all</button><button class="linkButton continueClearButton" onclick="clearContinueWatching()">Clear Continue Watching</button></div>'):'<section class="hx3Section hx3ContinueEmpty"><div class=hx3SectionHead><h2>Continue Watching</h2></div><p>Start a movie or episode and it will appear here.</p></section>'}
  ${homeExperience3Rail('Live Now',live,'live',`<button class=linkButton onclick="show('guide')">Open Guide</button>`)}
- ${homeExperience3Rail('Favorites',favs,'favorite')}
+ ${homeExperience3Rail('My List',favs,'favorite',`<button class="linkButton" onclick="openMobileCollection('favourites')">See all</button>`)}
  ${homeExperience3Rail('Recently Added',recent)}
  ${homeExperience3Rail('Movies',unifiedMovies.slice(0,18),'media',`<button class=linkButton onclick="show('movies')">See all</button>`)}
  ${homeExperience3Rail('Series',unifiedSeries.slice(0,18).map(x=>({...x,kind:"series"})),'media',`<button class=linkButton onclick="show('series')">See all</button>`)}<div id=mediaPlayer></div></div>`;

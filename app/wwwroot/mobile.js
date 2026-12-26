@@ -7,6 +7,7 @@ function mobileNavigationItems(){
 renderMobileNavigation=function(){
   const host=$('#mobileBottomNav');if(!host)return;
   const items=mobileNavigationItems(),primary=items.slice(0,4);
+  const searchButton=$('#compactSearchButton');if(searchButton)searchButton.hidden=!items.some(b=>b.dataset.view==='search');
   document.querySelectorAll('#app > aside nav button[data-view]').forEach(b=>{if(b.dataset.view===currentView)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   const focused=document.activeElement,focusedView=focused?.dataset.mobileView,focusedMore=focused?.id==='mobileMoreButton';
   const sheetOpen=!$('#mobileMoreSheet').classList.contains('hidden');
@@ -78,47 +79,89 @@ function mobileGuideControls(){
 const originalRenderGuide=renderGuide;
 renderGuide=function(start,hours){
   originalRenderGuide(start,hours);
-  if(document.body.dataset.clientMode!=='mobile')return;
+  const mode=document.body.dataset.clientMode;
+  if(mode!=='mobile'&&mode!=='tablet')return;
   $('.guideHeader').insertAdjacentHTML('beforeend',mobileGuideControls());
   if(mobileGuideLayout==='timeline')return;
+  $('#guideNow').hidden=true;
   const timeline=$('.timelineWrap'),list=document.createElement('div');list.className='mobileGuideList';
-  const reference=guideWindow==='now'?Date.now():start.getTime();
-  channels.filter(c=>!isChannelHidden(c)).forEach(c=>{
-    const programs=epg.filter(p=>String(p.channel)===String(c.id)||String(p.channel)===String(c.epgId))
-      .filter(p=>new Date(p.stop).getTime()>reference).sort((a,b)=>new Date(a.start)-new Date(b.start));
-    const card=document.createElement('section');card.className='card';
-    const heading=document.createElement('button');heading.className='btn';heading.textContent=channelName(c)+' · Live';heading.onclick=()=>playLive(c.key,c.name);card.append(heading);
-    programs.slice(0,guideWindow==='now'?2:6).forEach((p,i)=>{
-      const button=document.createElement('button');button.className='mobileGuideProgramme';
-      const active=new Date(p.start).getTime()<=reference;
-      button.textContent=`${guideWindow==='now'?(i===0&&active?'Now · ':'Next · '):''}${liveProgramTimes(p)} — ${p.title}`;
-      button.onclick=()=>showGuideProgramActions(c.key,channelName(c),JSON.stringify(p));card.append(button);
-    });
-    if(!programs.length){const empty=document.createElement('p');empty.textContent='No programme information available.';card.append(empty);}
-    list.append(card);
-  });
-  if(!list.children.length)list.textContent='No visible channels. Choose another source.';
-  timeline.replaceWith(list);
+  const filter=document.createElement('div');filter.className='guideListFilter';
+  filter.innerHTML='<label for="guideChannelSearch">Find a channel</label><input id="guideChannelSearch" type="search" placeholder="Search channels"><span class="muted" role="status" id="guideListCount"></span>';
+  const entries=document.createElement('div');entries.className='guideListEntries';
+  const more=document.createElement('button');more.className='btn guideLoadMore';more.textContent='Show more channels';
+  list.append(filter,entries,more);timeline.replaceWith(list);
+  const reference=guideWindow==='now'?Date.now():start.getTime(),end=start.getTime()+hours*3600000;
+  const byChannel=new Map();
+  for(const p of epg){const id=String(p.channel);if(!byChannel.has(id))byChannel.set(id,[]);byChannel.get(id).push(p)}
+  const eligible=channels.filter(c=>!isChannelHidden(c));let limit=50;
+  function paint(){
+    const q=filter.querySelector('input').value.trim().toLowerCase();
+    const matching=eligible.filter(c=>!q||channelName(c).toLowerCase().includes(q));
+    entries.replaceChildren();
+    for(const c of matching.slice(0,limit)){
+      const programs=[...new Set([...(byChannel.get(String(c.id))||[]),...(byChannel.get(String(c.epgId))||[])])]
+        .filter(p=>new Date(p.stop).getTime()>reference&&new Date(p.start).getTime()<end).sort((a,b)=>new Date(a.start)-new Date(b.start));
+      const card=document.createElement('section');card.className='card';
+      const heading=document.createElement('button');heading.className='btn guideLiveChannel';heading.textContent=channelName(c)+' · Live';heading.onclick=()=>playLive(c.key,c.name);card.append(heading);
+      programs.slice(0,guideWindow==='now'?2:6).forEach((p,i)=>{
+        const button=document.createElement('button');button.className='mobileGuideProgramme';
+        const active=new Date(p.start).getTime()<=reference;
+        button.textContent=`${guideWindow==='now'?(i===0&&active?'Now · ':'Next · '):''}${liveProgramTimes(p)} — ${p.title}`;
+        button.onclick=()=>showGuideProgramActions(c.key,channelName(c),JSON.stringify(p));card.append(button);
+      });
+      if(!programs.length){const empty=document.createElement('p');empty.textContent='No programme information available.';card.append(empty)}
+      entries.append(card);
+    }
+    if(!matching.length)entries.textContent=q?'No channels match your search.':'No visible channels. Choose another source.';
+    filter.querySelector('#guideListCount').textContent=`${Math.min(limit,matching.length)} of ${matching.length} channels`;
+    more.hidden=limit>=matching.length;
+  }
+  filter.querySelector('input').oninput=()=>{limit=50;paint()};
+  more.onclick=()=>{limit+=50;paint()};
+  paint();
 };
 
 function mobileLiveQuickFilter(value){
   const select=$('#group');if(!select)return;select.value=value;renderFilter();
-  $('#mobile371GroupLabel').textContent=select.selectedOptions[0].textContent;
+  const label=$('#mobile371GroupLabel');if(label)label.textContent=select.selectedOptions[0]?.textContent||'All channels';
   document.querySelectorAll('[data-live-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.liveFilter===value)));
 }
 let mobilePlayerObserver=null;
 const originalMobileChannels=renderMobile371Channels;
 renderMobile371Channels=function(){
   mobilePlayerObserver?.disconnect();originalMobileChannels();
-  $('.mobile371LiveTools').insertAdjacentHTML('afterend',`<div class="row mobileQuickFilters">${[['','All'],['__favorites','★ Favourites'],['__recent','Recent']].map(([value,label])=>`<button class="btn" data-live-filter="${value}" aria-pressed="${value===''}" onclick="mobileLiveQuickFilter(this.dataset.liveFilter)">${label}</button>`).join('')}</div>`);
+  $('.mobile371LiveTools').insertAdjacentHTML('afterend',`<div class="row mobileQuickFilters">${[['','All'],['__favorites','★ Favourites'],['__recent','Recent'],['__now','On now']].map(([value,label])=>`<button class="btn" data-live-filter="${value}" aria-pressed="${value===''}" onclick="mobileLiveQuickFilter(this.dataset.liveFilter)">${label}</button>`).join('')}</div>`);
   const stage=$('.mobile371PlayerStage'),anchor=document.createElement('div');anchor.className='mobilePlayerAnchor';stage.before(anchor);
   const restore=document.createElement('button');restore.className='btn mobileRestorePlayer';restore.textContent='Expand player';
   restore.onclick=()=>{stage.classList.remove('isMini');anchor.scrollIntoView({block:'start'});};stage.append(restore);
-  mobilePlayerObserver=new IntersectionObserver(entries=>{
-    const above=entries[0].boundingClientRect.top<0;
-    stage.classList.toggle('isMini',above&&!!stage.querySelector('video')&&!document.fullscreenElement);
-  },{threshold:0,rootMargin:'-64px 0px 0px 0px'});
-  mobilePlayerObserver.observe(anchor);
+  // The player can start after its anchor has already scrolled off screen.
+  // Re-evaluate on scroll and video replacement, not only intersection changes.
+  let frame=0;
+  const refresh=()=>{
+    if(frame)return;
+    frame=requestAnimationFrame(()=>{
+      frame=0;
+      if(!anchor.isConnected){cleanup();return}
+      const hasVideo=!!stage.querySelector('video');
+      stage.classList.toggle('hasLiveVideo',hasVideo);
+      stage.classList.toggle('isMini',anchor.getBoundingClientRect().top<0&&hasVideo&&!document.fullscreenElement);
+    });
+  };
+  const observer=new IntersectionObserver(refresh);
+  const playerChanges=new MutationObserver(refresh);
+  function cleanup(){
+    observer.disconnect();playerChanges.disconnect();
+    window.removeEventListener('scroll',refresh,true);window.removeEventListener('resize',refresh);
+    document.removeEventListener('fullscreenchange',refresh);
+    if(frame){cancelAnimationFrame(frame);frame=0}
+  }
+  window.addEventListener('scroll',refresh,{capture:true,passive:true});
+  window.addEventListener('resize',refresh,{passive:true});
+  document.addEventListener('fullscreenchange',refresh);
+  observer.observe(anchor);
+  playerChanges.observe(stage.querySelector('#playerWrap'),{childList:true,subtree:true});
+  mobilePlayerObserver={disconnect:cleanup};
+  refresh();
 };
 
 let mobileCollectionKind='continue',mobileCollectionSort='recent';

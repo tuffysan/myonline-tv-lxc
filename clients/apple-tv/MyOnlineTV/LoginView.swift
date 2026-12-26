@@ -19,12 +19,12 @@ struct LoginView: View {
             SecureField("Password", text: $password)
                 .textContentType(.password)
                 .frame(maxWidth: 720)
-            Button("Sign in") {
+            Button(session.isBusy ? "Signing in…" : "Sign in") {
                 session.saveServer(server)
                 Task { await session.login(username: username, password: password) }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(username.isEmpty || password.isEmpty || session.isBusy)
+            .disabled(server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || username.isEmpty || password.isEmpty || session.isBusy)
         }
         .padding(80)
         .onAppear { server = session.server }

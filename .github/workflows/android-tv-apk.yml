@@ -6,6 +6,10 @@ on:
     paths:
       - 'clients/android-tv/**'
       - '.github/workflows/android-tv-apk.yml'
+  pull_request:
+    paths:
+      - 'clients/android-tv/**'
+      - '.github/workflows/android-tv-apk.yml'
   workflow_dispatch:
 
 permissions:
@@ -50,8 +54,10 @@ jobs:
           retention-days: 30
 
       - name: Prepare direct-download APK
+        if: github.event_name != 'pull_request'
         run: cp app/build/outputs/apk/debug/app-debug.apk MyOnlineTV-GoogleTV.apk
       - name: Publish downloadable APK to GitHub Releases
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: google-tv-latest

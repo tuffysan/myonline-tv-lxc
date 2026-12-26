@@ -20,3 +20,5 @@ Coverage includes configured/permission-aware navigation, menu dismissal,
 history and filters, programme actions and timeline switching, live favourites,
 miniplayer identity across rotation, collections, loading/error/retry states,
 and page overflow at narrow phone widths.
+
+Set `MOBILE_DEVICE_SCREENSHOTS` to a directory to capture Home, Live TV, and Guide on each test device using mock catalogue data. The Validate workflow uploads these as responsive UI snapshots. Tests also cover source switching, searchable group and guide lists, keyboard focus restoration, and a portrait tablet. Physical TV remotes, Safari/WebKit, native SDKs, and real playback still need separate testing.
