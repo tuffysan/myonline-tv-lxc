@@ -24,6 +24,16 @@ This README is intentionally version-independent. Release-specific history belon
 - Proxmox / LXC deployment
 - Security and production validation
 
+## Using MyOnline TV on different screens
+
+- Phones use touch-sized buttons and bottom navigation; **More** includes all permitted additional destinations, display layout and sign out.
+- Tablets use a touch-oriented Home and readable navigation in portrait and landscape.
+- Computers retain the desktop layout and use normal keyboard/tab navigation.
+- Smart TVs use large controls and directional focus. Home/Menu opens the allowed destinations; arrows move focus and OK selects. Back closes a menu or returns from details.
+- If a TV browser identifies itself as a normal browser, choose **Layout → TV / remote control** (or **More → Display layout** on compact screens). Select Automatic to restore device detection. The setting is stored locally in the browser; applying it reloads the app.
+
+Browser and native-client capabilities vary. Browser layouts do not change the stream formats supported by the device. Native Android TV and Apple TV clients remain separate builds.
+
 ## Repository structure
 
 ```text

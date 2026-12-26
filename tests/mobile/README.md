@@ -11,6 +11,9 @@ npm test
 ```
 
 Set `MOBILE_BROWSER_CHANNEL=msedge` to use an installed Edge browser instead.
+Set `MOBILE_BROWSER_EXECUTABLE` to the absolute path of an installed Chromium binary.
+
+The responsive checks cover phone, desktop, standard/large touch tablet and a TV user agent; the TV checks exercise launcher filtering and directional focus.
 Set `MOBILE_SCREENSHOT` to an absolute PNG path to save a screenshot for review.
 
 Coverage includes configured/permission-aware navigation, menu dismissal,

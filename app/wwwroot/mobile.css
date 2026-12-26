@@ -105,3 +105,59 @@ html.isMobile .mobile371PlayerStage.isMini .mobileRestorePlayer{display:block;wi
   html.isMobile .mobile364PosterRail{display:grid;grid-auto-flow:column;grid-auto-columns:24vw;gap:12px;overflow-x:auto}
   html.isMobile .mobile364LandscapeRail{display:grid;grid-auto-flow:column;grid-auto-columns:42vw;gap:12px;overflow-x:auto}
 }
+
+/* Cross-device usability: a consistent navigation state, accessible layout
+   selector and comfortable touch/remote targets. */
+html body #app.hidden.hidden,html body #app > aside nav button.hidden.hidden,html body #app > aside nav button.navConfigHidden.navConfigHidden{display:none!important}
+#app > aside nav button[aria-current="page"]{background:#163b54!important;color:#e3f7ff!important;box-shadow:inset 3px 0 #72d6ff}
+#app > aside{min-height:0}
+#app > aside nav{min-height:0;overflow-y:auto!important;overscroll-behavior:contain}
+#app > aside .logout{flex-shrink:0}
+#app button:focus-visible,#app a:focus-visible,#app input:focus-visible,#app select:focus-visible{outline:3px solid #82ddff;outline-offset:3px}
+.deviceLayoutButton{white-space:nowrap;min-height:44px}
+.deviceLayoutDialog{padding:24px;width:min(92vw,480px);max-height:85vh;overflow:auto;color:#eef7ff;background:#102230;border:1px solid #47728e;border-radius:20px}
+.deviceLayoutDialog[open]{display:grid;gap:14px}
+.deviceLayoutDialog::backdrop{background:#02070bcc}
+.deviceLayoutDialog h2,.deviceLayoutDialog p{margin:0;line-height:1.45}
+.deviceLayoutDialog select,.deviceLayoutDialog button{min-height:48px}
+.deviceLayoutDialog [data-layout-status]:empty{display:none}
+html.isMobile .deviceLayoutButton{display:none!important}
+html.isMobile .desktop363HeaderTitle{display:flex!important;flex:1;min-width:0}
+html.isMobile .desktop363HeaderTitle #title{font-size:1rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html.isMobile .desktop363HeaderTitle #status,html.isMobile .mobile364HeaderBrand b{display:none!important}
+html.isMobile .mobile364HeaderBrand{flex-shrink:0}
+html.isMobile .headerActions{min-width:0;gap:6px}
+html.isMobile .profileBadge{min-height:44px;max-width:36vw}
+html.isMobile .desktop363ProfileName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+html.isMobile .mobileMoreGrid button{min-height:48px;overflow-wrap:anywhere}
+html.isMobile .mobileBottomNav button[aria-current="page"]{box-shadow:inset 0 2px #72d6ff}
+html.isMobile .mobile371ChannelText{overflow-wrap:anywhere}
+html.isMobile .mobileCollection .card{flex-wrap:wrap}
+html.isMobile .mobileCollectionPlay{min-width:0;overflow-wrap:anywhere}
+html.isTablet:not(.isTV) #app > aside nav button{font-size:.77rem!important;line-height:1.3!important;white-space:normal!important;text-align:center;min-height:56px!important;overflow-wrap:anywhere}
+html.isTablet:not(.isTV) #app > aside nav button::first-letter{font-size:inherit!important}
+html.isTablet:not(.isTV) .desktop363HeaderSearch{min-width:0}
+html.isTablet:not(.isTV) .tablet365Section>header button{min-height:44px}
+html.isTablet:not(.isTV) .mobileBottomNav{grid-template-columns:repeat(var(--nav-columns,5),minmax(0,1fr))!important}
+html.isTablet body.mobileSheetOpen{overflow:hidden!important}
+html.isTV .tvLauncherPanel{max-height:88vh;overflow:auto}
+html.isTV .tvLauncherGrid{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}
+html.isTV .tvLauncherGrid button{min-height:70px;padding:14px;min-width:0;overflow-wrap:anywhere}
+html.isTV .tvLauncherGrid button span{font-size:1.35rem}
+html.isTV .tvLauncherGrid button b{font-size:1rem}
+html.isTV .tvLauncherPanel:focus-within{scroll-padding:14px}
+html.isTV .deviceLayoutDialog button:focus-visible,html.isTV .deviceLayoutDialog select:focus-visible{outline:4px solid #82ddff;outline-offset:4px}
+html.tvProductExperience body{cursor:auto}
+@media(min-width:720px) and (max-width:900px) and (orientation:portrait){
+  html.isTablet .deviceLayoutButton{display:none!important}
+}
+@media(min-width:720px) and (max-width:1179px){
+  html.isTV #app{grid-template-columns:220px minmax(0,1fr)!important}
+  html.isTV #app > aside{width:220px!important;display:flex!important}
+  html.isTV #app > aside nav button{font-size:1rem!important;text-align:left;display:flex!important}
+  html.isTV #app > aside nav button.hidden,html.isTV #app > aside nav button.navConfigHidden{display:none!important}
+  html.isTV .mobileBottomNav{display:none!important}
+}
+@media(prefers-reduced-motion:reduce){
+  html.isTV button:focus-visible,html.isTV [tabindex]:focus-visible{transform:none!important;transition:none!important}
+}

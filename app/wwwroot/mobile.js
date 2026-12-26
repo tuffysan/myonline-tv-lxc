@@ -7,11 +7,16 @@ function mobileNavigationItems(){
 renderMobileNavigation=function(){
   const host=$('#mobileBottomNav');if(!host)return;
   const items=mobileNavigationItems(),primary=items.slice(0,4);
+  document.querySelectorAll('#app > aside nav button[data-view]').forEach(b=>{if(b.dataset.view===currentView)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
+  const focused=document.activeElement,focusedView=focused?.dataset.mobileView,focusedMore=focused?.id==='mobileMoreButton';
+  const sheetOpen=!$('#mobileMoreSheet').classList.contains('hidden');
   host.style.setProperty('--nav-columns',primary.length+1);
   host.innerHTML=primary.map(b=>`<button data-mobile-view="${escAttr(b.dataset.view)}" ${currentView===b.dataset.view?'class="active" aria-current="page"':''}><span aria-hidden="true">${esc(b.textContent.trim().split(' ')[0])}</span><small>${esc(navigationLabels[b.dataset.view]||b.textContent.trim())}</small></button>`).join('')+
-    `<button id="mobileMoreButton" aria-haspopup="dialog" aria-expanded="false" ${items.slice(4).some(b=>b.dataset.view===currentView)?'class="active"':''}><span aria-hidden="true">•••</span><small>More</small></button>`;
+    `<button id="mobileMoreButton" aria-haspopup="dialog" aria-expanded="${sheetOpen}" ${items.slice(4).some(b=>b.dataset.view===currentView)?'class="active"':''}><span aria-hidden="true">•••</span><small>More</small></button>`;
   host.querySelectorAll('[data-mobile-view]').forEach(b=>b.onclick=()=>show(b.dataset.mobileView));
   $('#mobileMoreButton').onclick=toggleMobileMore;
+  if(focusedView)host.querySelector(`[data-mobile-view="${CSS.escape(focusedView)}"]`)?.focus({preventScroll:true});
+  else if(focusedMore)$('#mobileMoreButton').focus({preventScroll:true});
 };
 let mobileSheetFocus=null;
 function closeMobileMore(restoreFocus=true){
@@ -19,7 +24,7 @@ function closeMobileMore(restoreFocus=true){
   sheet.classList.add('hidden');sheet.setAttribute('aria-hidden','true');
   document.body.classList.remove('mobileSheetOpen');
   $('#mobileMoreButton')?.setAttribute('aria-expanded','false');
-  if(restoreFocus&&mobileSheetFocus?.isConnected)mobileSheetFocus.focus();
+  if(restoreFocus&&mobileSheetFocus)(mobileSheetFocus.isConnected?mobileSheetFocus:$('#mobileMoreButton'))?.focus({preventScroll:true});
   mobileSheetFocus=null;
 }
 toggleMobileMore=function(){
@@ -34,6 +39,8 @@ toggleMobileMore=function(){
     if(source.dataset.view===currentView)button.setAttribute('aria-current','page');
     button.onclick=()=>{closeMobileMore(false);show(source.dataset.view);};grid.append(button);
   });
+  const layout=document.createElement('button');layout.textContent='⚙ Display layout';layout.onclick=()=>{closeMobileMore();openDisplayMode();};grid.append(layout);
+  const signout=document.createElement('button');signout.textContent='↪ Sign out';signout.onclick=()=>{closeMobileMore(false);$('#logout').click();};grid.append(signout);
   sheet.classList.remove('hidden');sheet.setAttribute('aria-hidden','false');document.body.classList.add('mobileSheetOpen');
   $('#mobileMoreButton')?.setAttribute('aria-expanded','true');
   $('#closeMobileMore').onclick=()=>closeMobileMore();$('#closeMobileMore').focus();
@@ -43,7 +50,7 @@ document.addEventListener('click',e=>{
 },true);
 document.addEventListener('keydown',e=>{
   if(!mobileSheetFocus)return;
-  if(e.key==='Escape'){e.preventDefault();closeMobileMore();return;}
+  if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeMobileMore();return;}
   if(e.key==='Tab'){
     const buttons=[...$('#mobileMoreSheet').querySelectorAll('button')],first=buttons[0],last=buttons.at(-1);
     if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
@@ -51,17 +58,18 @@ document.addEventListener('keydown',e=>{
   }
 },true);
 
-// A phone remains a phone in landscape; keyboard resizing does not change mode.
-const originalResponsiveMode=updateResponsiveMode;
-updateResponsiveMode=function(){
-  originalResponsiveMode();
-  const phone=matchMedia('(pointer:coarse)').matches&&Math.min(screen.width,screen.height)<720;
-  if(phone){
-    const root=document.documentElement;root.classList.add('isMobile');root.classList.remove('isTablet','isTV','isDesktop');
-    document.body.dataset.clientMode='mobile';
+// Keep mode detection centralized. A Home layout can change with the
+// viewport, but never rebuild a playing video just because the user rotates.
+let previousDeviceMode=document.body.dataset.clientMode;
+const responsiveHomeRefresh=debounce(()=>{
+  const mode=document.body.dataset.clientMode;
+  if(mode===previousDeviceMode)return;
+  previousDeviceMode=mode;
+  if(currentView==='home'&&continueHomeSnapshot&&!document.querySelector('video')&&!$('#app').classList.contains('hidden')){
+    renderHomeContent(continueHomeSnapshot);
   }
-};
-updateResponsiveMode();
+},200);
+window.addEventListener('resize',responsiveHomeRefresh);
 
 let mobileGuideLayout='list';
 function mobileGuideControls(){

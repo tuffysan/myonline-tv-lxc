@@ -17,7 +17,7 @@ const server = http.createServer(async (req, res) => {
 
 (async () => {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const browser = await chromium.launch({headless:true,...(process.env.MOBILE_BROWSER_CHANNEL?{channel:process.env.MOBILE_BROWSER_CHANNEL}:{})});
+  const browser = await chromium.launch({headless:true,...(process.env.MOBILE_BROWSER_EXECUTABLE?{executablePath:process.env.MOBILE_BROWSER_EXECUTABLE}:process.env.MOBILE_BROWSER_CHANNEL?{channel:process.env.MOBILE_BROWSER_CHANNEL}:{})});
   try {
     const page = await browser.newPage({viewport:{width:390,height:844},screen:{width:390,height:844},isMobile:true,hasTouch:true});
     const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});
@@ -54,6 +54,8 @@ const server = http.createServer(async (req, res) => {
     await page.route('**/*',apiRoutes);
     await page.goto('http://127.0.0.1:'+server.address().port);
     await page.waitForFunction(()=>typeof mobileNavigationItems==='function');
+    await page.waitForSelector('#auth:not(.hidden)');
+    assert.equal(await page.locator('#app').evaluate(el=>getComputedStyle(el).display),'none','Signed-out users must not see the application shell');
     await page.evaluate(()=>{
       $('#auth').classList.add('hidden');$('#app').classList.remove('hidden');
       authState={user:'Mobile test',role:'Admin'};providers=[{id:'p',name:'Test source',type:'xtream'}];currentProvider='p';
@@ -64,7 +66,7 @@ const server = http.createServer(async (req, res) => {
     await page.evaluate(()=>show('series'));
     assert.equal(await page.locator('#mobileBottomNav .active').count(),1);
     await page.locator('#mobileMoreButton').click();
-    for(const label of ['Library','Alerts','Rooms'])assert.ok((await page.locator('#mobileMoreSheet').innerText()).includes(label));
+    for(const label of ['Library','Alerts','Rooms','Display layout','Sign out'])assert.ok((await page.locator('#mobileMoreSheet').innerText()).includes(label));
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('body').evaluate(el=>el.classList.contains('mobileSheetOpen')),false);
     await page.locator('#mobileMoreButton').click();
@@ -180,10 +182,11 @@ const server = http.createServer(async (req, res) => {
       {name:'desktop',width:1440,height:900,touch:false},
       {name:'phone',width:390,height:844,touch:true},
       {name:'tablet',width:1024,height:900,touch:true},
-      {name:'TV',width:1920,height:1080,touch:true}
+      {name:'tablet',width:1366,height:1024,touch:true},
+      {name:'tv',width:1920,height:1080,touch:false,userAgent:'Mozilla/5.0 (Linux; Android TV) AppleWebKit/537.36 Chrome/120.0 Safari/537.36'}
     ]){
       continueItems=[{id:'iptv-movie:p:1',title:'Movie progress',positionSeconds:90},{id:'iptv-episode:p:2:mp4',title:'Episode progress',positionSeconds:80}];
-      const devicePage=await browser.newPage({viewport:{width:device.width,height:device.height},screen:{width:device.width,height:device.height},hasTouch:device.touch,isMobile:device.name==='phone'});
+      const devicePage=await browser.newPage({viewport:{width:device.width,height:device.height},screen:{width:device.width,height:device.height},hasTouch:device.touch,isMobile:device.name==='phone',...(device.userAgent?{userAgent:device.userAgent}:{})});
       devicePage.on('pageerror',e=>errors.push(device.name+': '+e.message));
       await devicePage.route('**/*',apiRoutes);
       await devicePage.goto('http://127.0.0.1:'+server.address().port);
@@ -193,6 +196,23 @@ const server = http.createServer(async (req, res) => {
         providers=[{id:'p',name:'Test source',type:'xtream'}];currentProvider='p';return show('home');
       });
       await devicePage.waitForTimeout(250);
+      assert.equal(await devicePage.locator('body').getAttribute('data-client-mode'),device.name==='phone'?'mobile':device.name);
+      assert.equal(await devicePage.locator('#app > aside nav button[data-view="home"]').getAttribute('aria-current'),'page');
+      assert.ok(await devicePage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'No page overflow on '+device.name);
+      if(device.name==='tv'){
+        await devicePage.evaluate(()=>{navigationConfig={items:[{id:'movies',enabled:false}]};applyNavigationConfig()});
+        await devicePage.keyboard.press('Home');
+        await devicePage.waitForSelector('#tvProductLauncher button:focus');
+        assert.equal(await devicePage.locator('#tvProductLauncher [data-tv-launch="movies"]').count(),0);
+        await devicePage.keyboard.press('ArrowRight');
+        assert.equal(await devicePage.evaluate(()=>!!document.activeElement?.closest('#tvProductLauncher')),true,'Remote focus stays inside menu');
+        await devicePage.keyboard.press('Escape');
+        assert.equal(await devicePage.locator('#tvProductLauncher').count(),0);
+        await devicePage.locator('#displayModeButton').click();
+        await devicePage.waitForSelector('#displayModeDialog[open]');
+        await devicePage.getByRole('button',{name:'Cancel',exact:true}).click();
+        assert.equal(await devicePage.locator('#displayModeDialog').count(),0);
+      }
       const menu=devicePage.locator('[data-continue-id="iptv-movie:p:1"] .continueMenuButton');
       await menu.focus();await devicePage.keyboard.press('Enter');
       await devicePage.getByRole('dialog').getByRole('button',{name:'Remove from Continue Watching',exact:true}).click();
