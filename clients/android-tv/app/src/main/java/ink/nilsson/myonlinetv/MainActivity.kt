@@ -24,6 +24,11 @@ class MainActivity : AppCompatActivity() {
             val server = binding.serverUrl.text.toString().trim()
             val user = binding.username.text.toString().trim()
             val pass = binding.password.text.toString()
+            if (server.isBlank() || user.isBlank() || pass.isBlank()) {
+                binding.status.text = "Enter the server address, username and password."
+                return@setOnClickListener
+            }
+            binding.connectButton.isEnabled = false
             binding.status.text = "Connecting…"
             thread {
                 try {
@@ -38,6 +43,7 @@ class MainActivity : AppCompatActivity() {
                         throw IllegalStateException("Login request failed: ${e.message}", e)
                     }
                     runOnUiThread {
+                        binding.connectButton.isEnabled = true
                         prefs.edit().putString("server",server).putString("username",user).apply()
                         binding.password.setText("")
                         binding.status.text = "Connected as ${login.optString("user",user)}"
@@ -45,7 +51,7 @@ class MainActivity : AppCompatActivity() {
                         binding.liveButton.requestFocus()
                     }
                 } catch (e: Exception) {
-                    runOnUiThread { binding.status.text = "Connection/login failed: ${e.message}" }
+                    runOnUiThread { binding.connectButton.isEnabled = true; binding.status.text = "Connection/login failed: ${e.message}" }
                 }
             }
         }

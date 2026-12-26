@@ -2,12 +2,16 @@ package ink.nilsson.myonlinetv
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
+import androidx.core.widget.doAfterTextChanged
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import ink.nilsson.myonlinetv.databinding.ActivityBrowseBinding
 import kotlin.concurrent.thread
 
 class SeriesActivity:AppCompatActivity() {
+    private var allRows:List<TvItem> = emptyList()
+    private var loaded = false
     private lateinit var b:ActivityBrowseBinding
     private val api=MyOnlineApi()
     private val adapter=TvItemAdapter(mutableListOf()) { play(it) }
@@ -24,6 +28,18 @@ class SeriesActivity:AppCompatActivity() {
         b.title.text=intent.getStringExtra("title") ?: "Series"
         b.list.layoutManager=LinearLayoutManager(this)
         b.list.adapter=adapter
+        b.searchInput.doAfterTextChanged { if(loaded) filterRows() }
+        b.searchInput.hint = "Search episodes"
+        b.retryButton.setOnClickListener { load(seriesId) }
+        load(seriesId)
+    }
+
+    private fun load(seriesId:String) {
+        loaded = false
+        b.retryButton.visibility = View.GONE
+        b.searchInput.isEnabled = false
+        b.status.text = "Loading episodes…"
+        adapter.replace(emptyList())
         thread {
             try {
                 val info=api.seriesInfo(server,providerId,seriesId)
@@ -41,13 +57,26 @@ class SeriesActivity:AppCompatActivity() {
                     }
                 }
                 runOnUiThread {
-                    b.status.text="${rows.size} episodes"
-                    adapter.replace(rows)
+                    allRows = rows
+                    loaded = true
+                    b.searchInput.isEnabled = true
+                    filterRows()
                     if(rows.isNotEmpty()) b.list.requestFocus()
                 }
             } catch(e:Exception) {
-                runOnUiThread { b.status.text="Error: ${e.message}" }
+                runOnUiThread { b.status.text="Could not load episodes: ${e.message}"; b.retryButton.visibility = View.VISIBLE; b.retryButton.requestFocus() }
             }
+        }
+    }
+
+    private fun filterRows() {
+        val query = b.searchInput.text.toString().trim()
+        val rows = allRows.filter { it.title.contains(query, ignoreCase = true) || it.subtitle.contains(query, ignoreCase = true) }
+        adapter.replace(rows)
+        b.status.text = when {
+            allRows.isEmpty() -> "No items available"
+            rows.isEmpty() -> "No matching items"
+            else -> "${rows.size} of ${allRows.size} items"
         }
     }
 

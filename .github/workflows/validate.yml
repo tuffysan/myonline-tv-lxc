@@ -31,11 +31,22 @@ jobs:
           node --check app/wwwroot/sw.js
 
       - name: Mobile browser regression tests
+        env:
+          MOBILE_DEVICE_SCREENSHOTS: ${{ github.workspace }}/device-screenshots
         run: |
           npm install --prefix tests/mobile
           cd tests/mobile
           npx playwright install --with-deps chromium
           npm test
+
+      - name: Upload responsive UI snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: responsive-ui-snapshots
+          path: device-screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Test release version safety
         shell: pwsh

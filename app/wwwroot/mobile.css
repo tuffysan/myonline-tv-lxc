@@ -191,3 +191,83 @@ html.tvProductExperience body{cursor:auto}
   .homeExperience3.mtv-device-mobile .hx3Rail{grid-auto-columns:clamp(126px,23vw,180px)}
   .homeExperience3.mtv-device-mobile .hx3Rail--continue,.homeExperience3.mtv-device-mobile .hx3Rail--live{grid-auto-columns:clamp(200px,42vw,300px)}
 }
+
+/* Accessible cross-device watch controls and navigation. */
+.compactSearchButton{display:none!important}
+html.isMobile .compactSearchButton:not([hidden]){display:inline-grid!important;place-items:center;min-width:44px;min-height:44px;padding:0;font-size:1.55rem}
+#compactSearchButton[hidden]{display:none!important}
+.homeShortcuts{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0!important;overflow:visible!important}
+.homeShortcuts .homeShortcut{display:flex!important;align-items:center;justify-content:center;gap:12px;min-height:64px;min-width:0;padding:12px!important;border:1px solid #28485e;border-radius:15px;background:#102739;color:#eef7ff;text-align:center!important;font-size:1rem!important;line-height:1.25;font-weight:650}
+.homeShortcut span{color:#8cddff;font-size:1.4rem}
+.homeShortcut b{min-width:0;white-space:normal;overflow-wrap:anywhere}
+.homeShortcut:hover,.homeShortcut:focus-visible{background:#1b4058;border-color:#82ddff}
+.homeSectionActions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.homeExperience3 .hx3SectionHead h2{margin:0;color:#f2f8fc}
+.homeExperience3 .hx3Rail .hx3Card{border:1px solid #213d51}
+.homeExperience3 .hx3CardBody small{color:#b6cadd}
+.homeExperience3 .hx3CardBody b{min-height:2.5em}
+.homeExperience3 .hx3Artwork .posterPlaceholder{height:100%;width:100%;background:#102638;color:#8daec5}
+.mobileLiveProvider{display:grid;grid-column:1/-1;gap:4px;min-width:0;font-size:.8rem;color:#c5d6e2}
+.mobileLiveProvider select{width:100%;min-width:0;max-width:100%;min-height:48px}
+.mobile371GroupList button[hidden],.guideLoadMore[hidden]{display:none!important}
+.channelGroupSearch{display:grid;gap:6px;padding:4px 8px 12px;color:#c5dae8}
+.channelGroupSearch input{width:100%;min-height:48px}
+.mobile371GroupList button[aria-pressed=true]{border-color:#82ddff;background:#183c55}
+.mobile371Sheet section button:focus-visible,.mobile371Sheet section input:focus-visible{outline:3px solid #82ddff;outline-offset:2px}
+html.isMobile .mobileQuickFilters{gap:7px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+html.isMobile .mobileQuickFilters button{min-width:0!important;padding:8px 3px!important;font-size:.8rem;white-space:normal}
+.channelEmptyState{padding:18px;border:1px solid #28485e;border-radius:12px;background:#102230;text-align:left;grid-column:1/-1}
+.channelEmptyState h3{margin:0 0 8px}
+.guideListFilter{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:10px 0}
+.guideListFilter input{min-width:0;min-height:46px}
+.guideListEntries{display:grid;gap:12px}
+.guideLiveChannel{text-align:left;font-weight:700}
+.guideLoadMore{min-height:48px;justify-self:center}
+.mediaToolbar input,.mediaToolbar select,.liveToolbar input,.liveToolbar select{min-width:0;max-width:100%}
+.mediaToolbar select option,.liveToolbar select option{max-width:100%}
+.mediaCardActions button{min-height:42px}
+.cinemaActions{flex-wrap:wrap}
+.cinemaActions .btn{min-height:44px;white-space:normal}
+.mediaTimeReadout{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.unifiedVideoPlayer .mediaControlRow{flex-wrap:wrap;row-gap:5px}
+.unifiedVideoPlayer .mediaControlButton{flex-shrink:0}
+.unifiedVideoPlayer .mediaPlaybackRate{max-width:min(160px,35vw);min-width:0}
+.unifiedVideoPlayer .mediaTimeReadout{flex-shrink:0}
+.unifiedVideoPlayer .mediaNowPlaying{min-width:0;flex:1}
+.unifiedVideoPlayer .mediaCenterPlay:focus-visible{opacity:1;pointer-events:auto;outline:3px solid #82ddff}
+.unifiedVideoPlayer .mediaPlayerChrome:focus-within{opacity:1!important;transform:none!important;pointer-events:auto!important}
+html.isMobile .unifiedVideoPlayer .mediaControlButton{width:44px;height:44px}
+html.isMobile .unifiedVideoPlayer .mediaSkipButton{display:grid!important}
+html.isMobile .unifiedVideoPlayer .mediaSeekBar{height:28px}
+html.isMobile .unifiedVideoPlayer .mediaPlaybackRate{min-height:40px;max-width:106px}
+html.isMobile .unifiedVideoPlayer .mediaSubtitleDelay{max-width:120px}
+html.isMobile .unifiedVideoPlayer .mediaControlSpacer{display:none}
+html.isMobile .unifiedVideoPlayer .mediaNowPlaying,html.isMobile .unifiedVideoPlayer .mediaVolume{display:none!important}
+html.isMobile .unifiedVideoPlayer .mediaOverlayStatus{position:static;display:inline-block;margin-top:3px;max-width:100%;overflow-wrap:anywhere}
+html.isMobile .homeShortcuts{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+html.isMobile .homeShortcuts .homeShortcut{flex-direction:column;gap:5px;padding:8px 2px!important;font-size:.8rem!important;min-height:60px}
+html.isMobile .guideListFilter{grid-template-columns:1fr;gap:5px}
+html.isMobile .guideListFilter label{font-size:.85rem}
+html.isMobile .guideListFilter #guideListCount{font-size:.8rem}
+html.isMobile .desktop363HeaderTitle #title{font-size:.95rem}
+html.isMobile .cinemaDetail .cinemaMeta h1{overflow-wrap:anywhere}
+html.isMobile .mediaToolbar input[type=search]{grid-column:1/-1}
+html.isTablet .guideListEntries{grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+html.isTablet .homeShortcuts .homeShortcut{font-size:.95rem!important}
+html.isTablet .mediaToolbar button,html.isTablet .mediaToolbar select,html.isTablet .mediaToolbar input{min-height:44px}
+html.isTV .homeShortcuts .homeShortcut{min-height:80px;font-size:1.2rem!important}
+html.isTV .unifiedVideoPlayer .mediaControlButton{width:48px;height:48px}
+html.isTV .unifiedVideoPlayer .mediaPlaybackRate{min-height:44px}
+html.isTV .unifiedVideoPlayer .mediaSeekBar{height:28px}
+@media(min-width:720px) and (max-width:900px) and (orientation:portrait){
+  html.isTablet .compactSearchButton:not([hidden]){display:inline-grid!important;place-items:center;min-width:44px;min-height:44px}
+  html.isTablet .desktop363HeaderSearch{display:none!important}
+  html.isTablet .tvLiveShell{display:flex!important;flex-direction:column;gap:14px;align-items:stretch}
+  html.isTablet .tvLiveShell .liveStage{order:-1;min-width:0}
+  html.isTablet .tvLiveShell .liveChannelPane{position:relative!important;top:auto!important;width:100%!important;max-height:55vh!important}
+}
+@media(max-width:370px){
+  html.isMobile .mobileQuickFilters{grid-template-columns:repeat(2,minmax(0,1fr))}
+  html.isMobile .homeShortcuts .homeShortcut{font-size:.72rem!important}
+  html.isMobile .compactSearchButton{min-width:40px!important}
+}

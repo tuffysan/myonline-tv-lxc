@@ -20,6 +20,8 @@ const server = http.createServer(async (req, res) => {
   const browser = await chromium.launch({headless:true,...(process.env.MOBILE_BROWSER_EXECUTABLE?{executablePath:process.env.MOBILE_BROWSER_EXECUTABLE}:process.env.MOBILE_BROWSER_CHANNEL?{channel:process.env.MOBILE_BROWSER_CHANNEL}:{})});
   try {
     const page = await browser.newPage({viewport:{width:390,height:844},screen:{width:390,height:844},isMobile:true,hasTouch:true});
+    const screenshotDir=process.env.MOBILE_DEVICE_SCREENSHOTS;
+    if(screenshotDir)await fs.mkdir(screenshotDir,{recursive:true});
     const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});
     let failCatalogue=false,searchFixture=false;
     const now=Date.now();
@@ -32,7 +34,7 @@ const server = http.createServer(async (req, res) => {
       if(!url.pathname.startsWith('/api/')){await route.continue();return;}
       const p=url.pathname;let body=[];
       if(p==='/api/auth/status')body={configured:false,authenticated:false};
-      else if(p==='/api/providers')body=[{id:'p',name:'Test source',type:'xtream'}];
+      else if(p==='/api/providers')body=[{id:'p',name:'Test source',type:'xtream'},{id:'p2',name:'Second source',type:'xtream'}];
       else if(p.startsWith('/api/channel-preferences/'))body={hiddenGroups:[],hiddenChannels:[],aliases:{}};
       else if(p.startsWith('/api/channels/'))body=channels;
       else if(p.startsWith('/api/epg/'))body=epg;
@@ -51,6 +53,9 @@ const server = http.createServer(async (req, res) => {
       }
       await route.fulfill({contentType:'application/json',body:JSON.stringify(body)});
     };
+    const manifest=JSON.parse(await fs.readFile(path.join(root,'manifest.webmanifest'),'utf8'));
+    for(const icon of manifest.icons)await fs.access(path.join(root,icon.src));
+    for(const shortcut of manifest.shortcuts)assert.match(shortcut.url,/view=(live|guide|recordings)/);
     await page.route('**/*',apiRoutes);
     await page.goto('http://127.0.0.1:'+server.address().port);
     await page.waitForFunction(()=>typeof mobileNavigationItems==='function');
@@ -58,7 +63,7 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await page.locator('#app').evaluate(el=>getComputedStyle(el).display),'none','Signed-out users must not see the application shell');
     await page.evaluate(()=>{
       $('#auth').classList.add('hidden');$('#app').classList.remove('hidden');
-      authState={user:'Mobile test',role:'Admin'};providers=[{id:'p',name:'Test source',type:'xtream'}];currentProvider='p';
+      authState={user:'Mobile test',role:'Admin'};providers=[{id:'p',name:'Test source',type:'xtream'},{id:'p2',name:'Second source',type:'xtream'}];currentProvider='p';
       renderMobileNavigation();
     });
 
@@ -129,6 +134,9 @@ const server = http.createServer(async (req, res) => {
 
     await page.evaluate(()=>show('guide'));
     assert.equal(await page.locator('.mobileGuideList .card').count(),30);
+    await page.locator('#guideChannelSearch').fill('Channel 12');
+    assert.equal(await page.locator('.mobileGuideList .card').count(),1);
+    await page.locator('#guideChannelSearch').fill('');
     await page.locator('.mobileGuideProgramme').first().click();
     await page.waitForSelector('#programActionSheet');
     await page.evaluate(()=>closeProgramActions());
@@ -137,6 +145,22 @@ const server = http.createServer(async (req, res) => {
     console.log('PASS guide list, programme actions and timeline');
 
     await page.evaluate(()=>show('live'));
+    for (const id of ['p2','p']) {
+      const previous = await page.locator('#provider').elementHandle();
+      await page.locator('#provider').selectOption(id);
+      await page.waitForFunction(el=>!el.isConnected, previous);
+      await page.waitForFunction(id=>currentProvider===id&&document.querySelector('#provider')?.value===id&&document.querySelectorAll('.mobile371Channel').length===30,id);
+      await previous.dispose();
+    }
+    await page.locator('#q').fill('not-a-channel');
+    await page.getByRole('button',{name:'Show all channels'}).click();
+    assert.equal(await page.locator('.mobile371Channel').count(),30);
+    await page.locator('.mobile371GroupButton').click();
+    await page.locator('#channelGroupSearch').fill('News');
+    assert.equal(await page.locator('.mobile371GroupList button:not([hidden])').count(),1);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#mobileLiveGroupSheet').count(),0);
+    assert.equal(await page.locator('.mobile371GroupButton').evaluate(el=>el===document.activeElement),true);
     await page.evaluate(()=>{fav=new Set(['1']);mobileLiveQuickFilter('__favorites');});
     assert.equal(await page.locator('.mobile371Channel').count(),1);
     await page.evaluate(()=>{
@@ -186,6 +210,7 @@ const server = http.createServer(async (req, res) => {
     for(const device of [
       {name:'desktop',width:1440,height:900,touch:false},
       {name:'phone',width:390,height:844,touch:true},
+      {name:'tablet',width:768,height:1024,touch:true},
       {name:'tablet',width:1024,height:900,touch:true},
       {name:'tablet',width:1366,height:1024,touch:true},
       {name:'tv',width:1920,height:1080,touch:false,userAgent:'Mozilla/5.0 (Linux; Android TV) AppleWebKit/537.36 Chrome/120.0 Safari/537.36'}
@@ -198,7 +223,7 @@ const server = http.createServer(async (req, res) => {
       await devicePage.waitForFunction(()=>typeof openContinueActions==='function'&&typeof mobileRoute!=='undefined');
       await devicePage.evaluate(()=>{
         $('#auth').classList.add('hidden');$('#app').classList.remove('hidden');authState={user:'Test',role:'Admin'};
-        providers=[{id:'p',name:'Test source',type:'xtream'}];currentProvider='p';return show('home');
+        providers=[{id:'p',name:'Test source',type:'xtream'},{id:'p2',name:'Second source',type:'xtream'}];currentProvider='p';return show('home');
       });
       await devicePage.waitForTimeout(250);
       const expectedMode=device.name==='phone'?'mobile':device.name;
@@ -206,6 +231,30 @@ const server = http.createServer(async (req, res) => {
       assert.equal(await devicePage.locator('.homeExperience3').evaluate(el=>el.classList.contains('mtv-device-'+document.body.dataset.clientMode)),true,'Shared Home uses the detected device mode');
       assert.equal(await devicePage.locator('#app > aside nav button[data-view="home"]').getAttribute('aria-current'),'page');
       assert.ok(await devicePage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'No page overflow on '+device.name);
+      assert.ok(await devicePage.locator('.homeShortcuts button').count()>0,'Home exposes available destinations');
+      if(screenshotDir) {
+        const name=device.name+'-'+device.width+'x'+device.height;
+        await devicePage.screenshot({path:path.join(screenshotDir,name+'-home.png')});
+        await devicePage.evaluate(()=>show('live'));
+        await devicePage.waitForSelector('#chan [data-live-index]');
+        await devicePage.screenshot({path:path.join(screenshotDir,name+'-live.png')});
+        await devicePage.evaluate(()=>show('guide'));
+        await devicePage.waitForSelector('.guideHeader');
+        await devicePage.screenshot({path:path.join(screenshotDir,name+'-guide.png')});
+        await devicePage.evaluate(()=>show('home'));
+        await devicePage.waitForSelector('[data-continue-id="iptv-movie:p:1"]');
+      }
+      if(device.name==='phone'){
+        assert.equal(await devicePage.locator('#compactSearchButton').isVisible(),true);
+      }
+      if(device.name==='tablet'){
+        await devicePage.evaluate(()=>show('guide'));
+        await devicePage.waitForSelector('.mobileGuideList');
+        await devicePage.locator('#guideChannelSearch').fill('Channel 12');
+        assert.equal(await devicePage.locator('.mobileGuideList .card').count(),1);
+        await devicePage.evaluate(()=>show('home'));
+        await devicePage.waitForSelector('[data-continue-id="iptv-movie:p:1"]');
+      }
       if(device.name==='tv'){
         await devicePage.evaluate(()=>{navigationConfig={items:[{id:'movies',enabled:false}]};applyNavigationConfig()});
         await devicePage.keyboard.press('Home');
