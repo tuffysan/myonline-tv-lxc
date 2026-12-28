@@ -333,6 +333,25 @@ const server = http.createServer(async (req, res) => {
     });
     assert.deepEqual(adaptive,{target:24,max:36,sync:3},'Repeated live stalls increase a bounded buffer');
     console.log('PASS bounded adaptive live buffer');
+    const vodAdaptive=await page.evaluate(()=>{
+      const fixture=document.createElement('video');document.body.append(fixture);
+      const oldHls=window.Hls;if(!oldHls)window.Hls={Events:{FRAG_LOADED:'frag'}};
+      const h={config:{maxBufferLength:60,maxMaxBufferLength:120},on(){},off(){}};
+      const state=installAdaptiveVodBuffer(fixture,h);
+      fixture.dispatchEvent(new Event('waiting'));
+      const startup=h.config.maxBufferLength;
+      fixture.dispatchEvent(new Event('playing'));
+      fixture.dispatchEvent(new Event('waiting'));
+      fixture.dispatchEvent(new Event('stalled'));
+      const duplicate=h.config.maxBufferLength;
+      fixture.dispatchEvent(new Event('playing'));
+      fixture.dispatchEvent(new Event('waiting'));
+      const target=h.config.maxBufferLength,max=h.config.maxMaxBufferLength;
+      state.dispose();const disposed=!adaptiveBufferSessions.has(fixture);fixture.remove();if(!oldHls)delete window.Hls;
+      return {startup,duplicate,target,max,disposed}
+    });
+    assert.deepEqual(vodAdaptive,{startup:60,duplicate:60,target:90,max:120,disposed:true},'VOD starts promptly, counts distinct stalls and respects a phone-sized buffer');
+    console.log('PASS device-aware VOD buffering and cleanup');
 
     await page.evaluate(()=>openMobileCollection('continue'));
     assert.match(await page.locator('#collectionItems').innerText(),/Ångström/);
@@ -422,6 +441,18 @@ const server = http.createServer(async (req, res) => {
         assert.ok(await devicePage.locator('#chan [data-live-index]').first().evaluate(el=>el.getBoundingClientRect().top<innerHeight-76),'Portrait tablet shows a channel before scrolling');
       }
       if(screenshotDir)await devicePage.screenshot({path:path.join(screenshotDir,name+'-live.png')});
+      if(device.name==='tv'){
+        await devicePage.evaluate(()=>playLive('c1','Channel 1'));
+        await devicePage.locator('#liveChannelPickerButton').focus();
+        await devicePage.keyboard.press('Enter');
+        await devicePage.waitForSelector('#liveChannelPicker[open]');
+        assert.equal(await devicePage.evaluate(()=>document.activeElement?.getAttribute('aria-current')),'true');
+        await devicePage.keyboard.press('ArrowDown');
+        assert.match(await devicePage.evaluate(()=>document.activeElement.textContent),/Channel 2/);
+        await devicePage.keyboard.press('Enter');
+        await devicePage.waitForFunction(()=>liveCurrentChannel?.key==='c2');
+        await devicePage.locator('#liveStop').click();
+      }
       await devicePage.evaluate(()=>show('guide'));
       await devicePage.waitForSelector('.guideHeader');
       if(screenshotDir)await devicePage.screenshot({path:path.join(screenshotDir,name+'-guide.png')});

@@ -812,7 +812,18 @@ function openLiveChannelPicker(){
     more.hidden=matched.length<=limit
   };
   search.oninput=group.onchange=()=>{limit=100;render()};more.onclick=()=>{limit+=100;render();host.children[Math.max(0,limit-100)]?.focus()};
-  dialog.querySelector('[data-close-picker]').onclick=close;dialog.addEventListener('cancel',e=>{e.preventDefault();close()});dialog.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close()}});
+  dialog.querySelector('[data-close-picker]').onclick=close;dialog.addEventListener('cancel',e=>{e.preventDefault();close()});
+  dialog.addEventListener('keydown',e=>{
+    if(['Escape','BrowserBack','GoBack'].includes(e.key)||[461,10009].includes(e.keyCode)){e.preventDefault();e.stopPropagation();close();return}
+    if(!document.documentElement.classList.contains('isTV')||!e.target.matches('button'))return;
+    if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))return;
+    e.preventDefault();e.stopPropagation();
+    const items=[...host.querySelectorAll('button')],i=items.indexOf(e.target),closeBtn=dialog.querySelector('[data-close-picker]');
+    if(e.key==='ArrowLeft'){(i>=0?closeBtn:search).focus();return}
+    if(e.key==='ArrowRight'){(i>=0?group:items.find(x=>x.getAttribute('aria-current')==='true')||items[0]||group).focus();return}
+    if(e.key==='ArrowUp'){(i>0?items[i-1]:e.target===more?items[items.length-1]||closeBtn:closeBtn).focus();return}
+    (i<0?items[0]||search:items[i+1]||(!more.hidden?more:items[i])).focus();
+  });
   render();button?.setAttribute('aria-expanded','true');if(dialog.showModal)dialog.showModal();else dialog.setAttribute('open','');if(document.documentElement.classList.contains('isTV'))(host.querySelector('[aria-current=true]')||host.querySelector('button')||search).focus();else search.focus()
 }
 function liveOverlay(c){
@@ -991,7 +1002,7 @@ function renderFilter(){
   else if(g==='__now')rows=rows.filter(c=>!!liveProgramFor(c).now);
   else if(g==='__recent'){
     const order=getLiveRecents().filter(x=>x.providerId===currentProvider).map(x=>x.key);
-    rows=order.map(k=>channelByKey(k)).filter(Boolean).filter(c=>!q||channelName(c).toLowerCase().includes(q));
+    rows=order.map(k=>channelByKey(k)).filter(c=>c&&!isChannelHidden(c)).filter(c=>!q||channelName(c).toLowerCase().includes(q));
   } else if(g) rows=rows.filter(c=>c.group===g);
 
   liveVisibleRows=rows.slice(0,800);
@@ -1403,8 +1414,8 @@ const PLAYER_EXPERIENCE_VERSION='40.10.0';
 const MOVIES_SERIES_UX_VERSION='40.11.0';
 const NEXT_EPISODE_COUNTDOWN_SECONDS=10;
 const ADAPTIVE_BUFFER_MIN_SECONDS=30;
-const ADAPTIVE_BUFFER_DEFAULT_SECONDS=120;
-const ADAPTIVE_BUFFER_MAX_SECONDS=240;
+const ADAPTIVE_BUFFER_DEFAULT_SECONDS=60;
+const ADAPTIVE_BUFFER_MAX_SECONDS=180;
 const adaptiveBufferSessions=new WeakMap();
 window.myOnlineTvAdaptiveBufferDiagnostics=()=>{
   const video=$('#video'),a=video&&adaptiveBufferSessions.get(video);
@@ -1413,42 +1424,45 @@ window.myOnlineTvAdaptiveBufferDiagnostics=()=>{
 function installAdaptiveVodBuffer(video,hls){
   if(!video||!hls)return null;
   const existing=adaptiveBufferSessions.get(video);if(existing)return existing;
-  const d={targetSeconds:ADAPTIVE_BUFFER_DEFAULT_SECONDS,maxSeconds:ADAPTIVE_BUFFER_MAX_SECONDS,throughputMbps:0,segmentMbps:0,samples:0,stalls:0,lastReason:'startup',lastChangedAt:Date.now()};
+  const limit=document.documentElement.classList.contains('isTV')||document.body.dataset.clientMode==='mobile'?120:ADAPTIVE_BUFFER_MAX_SECONDS;
+  const d={targetSeconds:ADAPTIVE_BUFFER_DEFAULT_SECONDS,maxSeconds:120,throughputMbps:0,segmentMbps:0,samples:0,stalls:0,lastReason:'startup',lastChangedAt:Date.now()};
+  let started=false,waiting=false,disposed=false,healthySince=0;
   const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
   const apply=(target,reason)=>{
-    target=Math.round(clamp(target,ADAPTIVE_BUFFER_MIN_SECONDS,ADAPTIVE_BUFFER_MAX_SECONDS));
-    const max=Math.round(clamp(Math.max(target*2,target+60),120,ADAPTIVE_BUFFER_MAX_SECONDS));
-    if(Math.abs(target-d.targetSeconds)<10&&max===d.maxSeconds)return;
-    d.targetSeconds=target;d.maxSeconds=max;d.lastReason=reason;d.lastChangedAt=Date.now();
-    hls.config.maxBufferLength=target;hls.config.maxMaxBufferLength=max;
+    const bounded=Math.round(clamp(target,ADAPTIVE_BUFFER_MIN_SECONDS,limit-30)),max=Math.min(limit,Math.max(120,bounded+60));
+    if(bounded===d.targetSeconds&&max===d.maxSeconds)return;
+    d.targetSeconds=bounded;d.maxSeconds=max;d.lastReason=reason;d.lastChangedAt=Date.now();
+    hls.config.maxBufferLength=bounded;hls.config.maxMaxBufferLength=max;
   };
   const adapt=(reason='sample')=>{
-    const ahead=bufferedAheadSeconds(video);
-    if(d.stalls>=2||ahead<5)return apply(180,'low-buffer-or-stalls');
-    if(d.throughputMbps>0&&d.segmentMbps>0){
-      const headroom=d.throughputMbps/d.segmentMbps;
-      if(headroom<1.5)return apply(210,'limited-bandwidth');
-      if(headroom<2.5)return apply(150,'moderate-bandwidth');
-      if(headroom>5&&ahead>45)return apply(60,'high-bandwidth');
-    }
-    if(ahead>90)return apply(90,reason);
-    apply(120,reason);
+    if(disposed||!started||!isCurrentPlaybackVideo(video)||video.seeking||video.dataset.userPaused==='1')return;
+    const ahead=bufferedAheadSeconds(video),headroom=d.segmentMbps>0?d.throughputMbps/d.segmentMbps:0;
+    if(d.stalls>=2&&ahead<15){apply(120,'confirmed-stalls');return}
+    if(d.samples>=3&&headroom>0&&headroom<2.5&&ahead<15){apply(90,'limited-headroom');return}
+    if(Date.now()-healthySince>45000&&healthySince&&ahead>=30&&d.stalls===0)apply(60,'stable');
   };
-  hls.on(Hls.Events.FRAG_LOADED,(_,data)=>{
+  const onFragment=(_,data)=>{
     try{
       const st=data?.stats||{},bytes=Number(st.loaded||st.total)||0;
-      const start=Number(st.loading?.start||st.trequest||0),end=Number(st.loading?.end||st.tload||0);
-      const ms=end-start;
+      const start=Number(st.loading?.start||st.trequest||0),end=Number(st.loading?.end||st.tload||0),ms=end-start;
       if(bytes>0&&ms>0){const mbps=(bytes*8/ms)/1000;d.throughputMbps=d.samples?d.throughputMbps*.75+mbps*.25:mbps;d.samples++;}
       const duration=Number(data?.frag?.duration)||0;if(bytes>0&&duration>0)d.segmentMbps=(bytes*8/duration)/1000000;
       adapt('segment-sample');
     }catch{}
-  });
-  const onStall=()=>{d.stalls=Math.min(10,d.stalls+1);adapt('stall')};
-  video.addEventListener('waiting',onStall);video.addEventListener('stalled',onStall);
-  const timer=setInterval(()=>{if(!video.isConnected){clearInterval(timer);return}if(d.stalls>0&&bufferedAheadSeconds(video)>20)d.stalls--;adapt('health-check')},5000);
+  };
+  const onPlaying=()=>{started=true;waiting=false;if(!healthySince)healthySince=Date.now()};
+  const onStall=()=>{if(!started||waiting||disposed||video.seeking||video.dataset.userPaused==='1')return;waiting=true;healthySince=0;d.stalls=Math.min(10,d.stalls+1);adapt('stall')};
+  const onSeek=()=>{waiting=false;healthySince=0;d.stalls=0};
+  hls.on(Hls.Events.FRAG_LOADED,onFragment);
+  video.addEventListener('playing',onPlaying);video.addEventListener('waiting',onStall);video.addEventListener('stalled',onStall);video.addEventListener('seeking',onSeek);
+  const timer=setInterval(()=>{
+    if(!isCurrentPlaybackVideo(video)){dispose();return}
+    if(started&&!waiting&&bufferedAheadSeconds(video)>20&&healthySince&&Date.now()-healthySince>15000&&d.stalls>0)d.stalls--;
+    adapt('health-check');
+  },5000);
+  const dispose=()=>{if(disposed)return;disposed=true;clearInterval(timer);video.removeEventListener('playing',onPlaying);video.removeEventListener('waiting',onStall);video.removeEventListener('stalled',onStall);video.removeEventListener('seeking',onSeek);try{hls.off?.(Hls.Events.FRAG_LOADED,onFragment)}catch{}adaptiveBufferSessions.delete(video)};
   const snapshot=()=>({version:ADAPTIVE_BUFFER_VERSION,targetSeconds:d.targetSeconds,maxSeconds:d.maxSeconds,bufferedAheadSeconds:Number(bufferedAheadSeconds(video).toFixed(2)),throughputMbps:Number(d.throughputMbps.toFixed(2)),segmentMbps:Number(d.segmentMbps.toFixed(2)),samples:d.samples,stalls:d.stalls,lastReason:d.lastReason,lastChangedAt:d.lastChangedAt});
-  const api={snapshot,adapt};adaptiveBufferSessions.set(video,api);return api;
+  const api={snapshot,adapt,dispose};adaptiveBufferSessions.set(video,api);return api;
 }
 
 // v40.8.0 — Instant Seek
@@ -2084,6 +2098,7 @@ function destroyPlayer(){
     video._myOnlineTvCancelDirect?.();
     video._myOnlineTvDisposeSubtitles?.();
     playbackReliabilitySessions.get(video)?.dispose();
+    adaptiveBufferSessions.get(video)?.dispose();
     video.pause();
   }
   if(hls){try{hls.destroy()}catch{}hls=null}
@@ -4702,7 +4717,7 @@ function showLiveZapOverlay(c){
 function tuneLiveNumber(){
   if(!liveNumberBuffer)return;
   const n=Number(liveNumberBuffer);liveNumberBuffer='';
-  const c=channels.find(x=>Number(x.number)===n);
+  const c=livePlayerChannelRows().find(x=>Number(x.number)===n);
   if(c){showLiveZapOverlay(c);playLive(c.key,c.name)}
 }
 document.addEventListener('keydown',e=>{
@@ -4846,7 +4861,7 @@ window.MyOnlinePerf={samples:[],mark(name,start){this.samples.push({name,ms:Math
 // v31.2.0 Live TV 4.0 state
 let livePreviousChannelKey=null,liveCurrentChannelKey=null;
 function rememberLiveTune(key){if(key&&key!==liveCurrentChannelKey){livePreviousChannelKey=liveCurrentChannelKey;liveCurrentChannelKey=key}}
-function previousLiveChannel(){const c=channels.find(x=>x.key===livePreviousChannelKey);if(c)return playLive(c.key,c.name)}
+function previousLiveChannel(){const c=livePlayerChannelRows().find(x=>x.key===livePreviousChannelKey);if(c)return playLive(c.key,c.name)}
 
 
 // v31.2.0 local phone remote client
@@ -5414,8 +5429,9 @@ window.MyOnlineTvProduct={
     if(h){h.remove();return}
     const video=document.querySelector('video');if(!video)return;
     h=document.createElement('div');h.id='tvPlaybackOverlay';h.className='tvPlaybackOverlay';
-    h.innerHTML=`<div class=tvPlaybackActions><button data-tv-action=play>${video.paused?'▶ Play':'Ⅱ Pause'}</button><button data-tv-action=stop>■ Stop</button><button data-tv-action=live>▣ Live TV</button><button data-tv-action=guide>▤ Guide</button><button data-tv-action=home>⌂ Home</button></div>`;
-    document.body.appendChild(h);
+    h.innerHTML=`<div class=tvPlaybackActions><button data-tv-action=play>${video.paused?'▶ Play':'Ⅱ Pause'}</button><button data-tv-action=stop>■ Stop</button>${video.closest('.livePlayer')?'<button data-tv-action=channels>Channels</button>':''}<button data-tv-action=live>▣ Live TV</button><button data-tv-action=guide>▤ Guide</button><button data-tv-action=home>⌂ Home</button></div>`;
+    (document.fullscreenElement||document.body).appendChild(h);
+    const channelsButton=h.querySelector('[data-tv-action=channels]');if(channelsButton)channelsButton.onclick=()=>{h.remove();openLiveChannelPicker()};
     h.querySelector('[data-tv-action=play]').onclick=()=>{video.paused?video.play().catch(()=>{}):video.pause();h.remove()};
     h.querySelector('[data-tv-action=stop]').onclick=stopCurrentPlayback;
     h.querySelector('[data-tv-action=live]').onclick=()=>{h.remove();show('live')};

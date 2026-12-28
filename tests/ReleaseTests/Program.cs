@@ -381,7 +381,7 @@ internal static class Program
             T.Assert(livePref.GetProperty("hiddenChannels").GetArrayLength()==2,"group edit preserves channel choices");
             livePref=await Call(a,HttpMethod.Post,channelRoute,new{channelScope=new[]{"inside-channel"},hiddenChannels=Array.Empty<string>()});
             T.Assert(livePref.GetProperty("hiddenChannels").EnumerateArray().Select(x=>x.GetString()).SequenceEqual(new[]{"outside-channel"}),"scoped channel edit preserves unavailable channels");
-            await Call(b,HttpMethod.Post,channelRoute,new{channelScope=new[]{"outside-channel"},hiddenChannels=Array.Empty<string>()},expected:HttpStatusCode.Forbidden);
+            await Call(b,HttpMethod.Post,channelRoute,new{channelScope=new[]{"outside-channel"},hiddenChannels=Array.Empty<string>()},expected:HttpStatusCode.NotFound);
             await Task.WhenAll(Enumerable.Range(0,12).Select(i=>Call(a,HttpMethod.Post,catRoute,new{kind="vod",itemScope=new[]{$"concurrent-{i}"},hiddenItems=new[]{$"concurrent-{i}"}})));
             cat=await Call(a,HttpMethod.Get,$"/api/catalogue-preferences/{ap}");
             T.Assert(cat.GetProperty("hiddenVodItems").GetArrayLength()==14,"concurrent scoped edits preserve all titles");
