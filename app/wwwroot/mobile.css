@@ -333,7 +333,7 @@ html.isMobile .premiumLiveControls .playbackStopButton,html.isTablet .premiumLiv
 .sourceConfigPanel #sourceCatalogueItems{max-height:none;overflow:visible}
 .sourceConfigPanel .manageList>label,.sourceConfigPanel .sourceTitleRows>label{display:flex!important;align-items:center;gap:12px;min-height:44px;padding:8px 10px;border:1px solid var(--line,#303747);border-radius:8px;cursor:pointer;overflow-wrap:anywhere}
 .sourceConfigPanel [data-iptv-item],.sourceConfigPanel [data-personal-group-row],.sourceConfigPanel [data-source-search],.sourceConfigPanel [data-iptv-category]{min-width:0}
-.sourceConfigPanel [hidden],.liveChannelPicker [hidden]{display:none!important}
+.sourceConfigPanel [hidden],.sourceConfigPanel .manageList>label[hidden],.sourceConfigPanel .sourceTitleRows>label[hidden],.liveChannelPicker [hidden]{display:none!important}
 .sourceConfigPanel .manageList input[type=checkbox],.sourceConfigPanel .checkline input[type=checkbox]{width:22px;height:22px;min-width:22px;flex:none;accent-color:#69caff}
 .sourceConfigPanel .manageList span,.sourceTitleRows span{min-width:0;white-space:normal}
 .sourceConfigPanel .channelVisibilityBadge{font-weight:600;opacity:1}

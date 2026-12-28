@@ -75,6 +75,8 @@ var favouritesFile = Path.Combine(dataDir, "favourites.json");
 var continueFile = Path.Combine(dataDir, "continue-watching.json");
 var continueStateLock = new object();
 var channelPreferencesFile = Path.Combine(dataDir, "channel-preferences.json");
+var channelPreferencesLock = new object();
+var cataloguePreferencesLock = new object();
 var cataloguePreferencesFile = Path.Combine(dataDir, "catalogue-preferences.json");
 var libraryManagementFile = Path.Combine(dataDir, "library-management.json");
 var providerRefreshFile = Path.Combine(dataDir, "provider-refresh.json");
@@ -2884,13 +2886,16 @@ void EnsureAdultGroupsHidden(string providerId,IEnumerable<LiveChannel> channels
 {
     var groups=channels.Select(x=>x.Group??"").Where(IsAdultGroupName).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     if(groups.Length==0)return;
-    var states=Load<Dictionary<string,HashSet<string>>>(adultGroupStateFile)??new(StringComparer.OrdinalIgnoreCase);
-    var known=states.TryGetValue(providerId,out var k)?k:new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-    var all=LoadChannelPreferences();
-    var cp=all.TryGetValue(providerId,out var old)?old:new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase));
-    var changed=false;foreach(var g in groups)if(known.Add(g)){cp.HiddenGroups.Add(g);changed=true;}
-    states[providerId]=known;Save(adultGroupStateFile,states);
-    if(changed){all[providerId]=cp;Save(channelPreferencesFile,all);}
+    lock (channelPreferencesLock)
+    {
+        var states=Load<Dictionary<string,HashSet<string>>>(adultGroupStateFile)??new(StringComparer.OrdinalIgnoreCase);
+        var known=states.TryGetValue(providerId,out var k)?k:new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var all=LoadChannelPreferences();
+        var cp=all.TryGetValue(providerId,out var old)?old:new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase));
+        var changed=false;foreach(var g in groups)if(known.Add(g)){cp.HiddenGroups.Add(g);changed=true;}
+        states[providerId]=known;Save(adultGroupStateFile,states);
+        if(changed){all[providerId]=cp;Save(channelPreferencesFile,all);}
+    }
 }
 
 // v37.0.0 Library Management & Provider Refresh
@@ -2955,11 +2960,14 @@ app.MapPost("/api/providers/{providerId}/adult-groups", async (string providerId
     var p=LoadProviders().FirstOrDefault(x=>x.Id==providerId);if(p is null)return Results.NotFound();
     var channels=channelCache.TryGetValue(providerId,out var c)?c.Channels:await LoadProviderChannels(p);
     var groups=channels.Select(x=>x.Group??"").Where(IsAdultGroupName).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-    var all=LoadChannelPreferences();
-    var cp=all.TryGetValue(providerId,out var old)?old:new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase));
-    foreach(var g in groups){if(req.Active)cp.HiddenGroups.Remove(g);else cp.HiddenGroups.Add(g);}
-    all[providerId]=cp;Save(channelPreferencesFile,all); var states=Load<Dictionary<string,HashSet<string>>>(adultGroupStateFile)??new(StringComparer.OrdinalIgnoreCase); states[providerId]=new HashSet<string>(groups,StringComparer.OrdinalIgnoreCase); Save(adultGroupStateFile,states);
-    return Results.Ok(new{active=req.Active,groups=groups.Length,names=groups});
+    lock (channelPreferencesLock)
+    {
+        var all=LoadChannelPreferences();
+        var cp=all.TryGetValue(providerId,out var old)?old:new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase));
+        foreach(var g in groups){if(req.Active)cp.HiddenGroups.Remove(g);else cp.HiddenGroups.Add(g);}
+        all[providerId]=cp;Save(channelPreferencesFile,all); var states=Load<Dictionary<string,HashSet<string>>>(adultGroupStateFile)??new(StringComparer.OrdinalIgnoreCase); states[providerId]=new HashSet<string>(groups,StringComparer.OrdinalIgnoreCase); Save(adultGroupStateFile,states);
+        return Results.Ok(new{active=req.Active,groups=groups.Length,names=groups});
+    }
 }).RequireAuthorization();
 
 app.MapPost("/api/providers/{providerId}/refresh-live-preview", async (string providerId, HttpContext ctx) =>
@@ -2991,7 +2999,7 @@ app.MapPost("/api/providers/{providerId}/refresh-live", async (string providerId
     var addedKeys=f.Keys.Where(k=>!b.ContainsKey(k)).ToArray(); var added=addedKeys.Length; var removed=b.Keys.Count(k=>!f.ContainsKey(k));
     var updated=f.Keys.Count(k=>b.TryGetValue(k,out var z)&&(z.Name!=f[k].Name||z.Group!=f[k].Group||z.SourceUrl!=f[k].SourceUrl));
     var unchanged=Math.Max(0,fresh.Count-added-updated); var now=DateTimeOffset.UtcNow;
-    var all=LoadLibraryManagement(); var pref=all.TryGetValue(providerId,out var lm)&&lm is not null?lm:new LibraryManagementPreferences(); if(!pref.Refresh.NewChannelsActive&&addedKeys.Length>0){var cpAll=LoadChannelPreferences();var cp=cpAll.TryGetValue(providerId,out var cpx)?cpx:new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase));foreach(var k in addedKeys)cp.HiddenChannels.Add(k);cpAll[providerId]=cp;Save(channelPreferencesFile,cpAll);} pref.Refresh.LastRefresh=now; pref.Refresh.LastAdded=added; pref.Refresh.LastUpdated=updated; pref.Refresh.LastRemoved=removed; pref.Refresh.LastUnchanged=unchanged; all[providerId]=pref; Save(libraryManagementFile,all); AddProviderSyncEvent(providerId,"manual",true,added,updated,removed,unchanged);
+    var all=LoadLibraryManagement(); var pref=all.TryGetValue(providerId,out var lm)&&lm is not null?lm:new LibraryManagementPreferences(); if(!pref.Refresh.NewChannelsActive&&addedKeys.Length>0){lock(channelPreferencesLock){var cpAll=LoadChannelPreferences();var cp=cpAll.TryGetValue(providerId,out var cpx)?cpx:new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase));foreach(var k in addedKeys)cp.HiddenChannels.Add(k);cpAll[providerId]=cp;Save(channelPreferencesFile,cpAll);}} pref.Refresh.LastRefresh=now; pref.Refresh.LastAdded=added; pref.Refresh.LastUpdated=updated; pref.Refresh.LastRemoved=removed; pref.Refresh.LastUnchanged=unchanged; all[providerId]=pref; Save(libraryManagementFile,all); AddProviderSyncEvent(providerId,"manual",true,added,updated,removed,unchanged);
     return Results.Ok(new { added,updated,removed,unchanged,total=fresh.Count,lastRefresh=now });
 }).RequireAuthorization();
 
@@ -3020,52 +3028,67 @@ app.MapPost("/api/providers/{providerId}/refresh-settings", (string providerId, 
 
 app.MapPost("/api/library-management/{providerId}/bulk-channels", (string providerId, BulkLibraryChannelsRequest req, HttpContext ctx) =>
 {
-    if(!CanManageProviderId(ctx,providerId))return Results.Forbid(); var all=LoadChannelPreferences(); var pref=all.TryGetValue(providerId,out var x)?x:new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase));
-    foreach(var k in req.ChannelKeys??Array.Empty<string>()){if(req.Hidden)pref.HiddenChannels.Add(k);else pref.HiddenChannels.Remove(k);} all[providerId]=pref;Save(channelPreferencesFile,all);return Results.Ok(pref);
+    if(!CanManageProviderId(ctx,providerId))return Results.Forbid(); lock (channelPreferencesLock)
+    {
+        var all=LoadChannelPreferences(); var pref=all.TryGetValue(providerId,out var x)?x:new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase));
+        foreach(var k in req.ChannelKeys??Array.Empty<string>()){if(req.Hidden)pref.HiddenChannels.Add(k);else pref.HiddenChannels.Remove(k);} all[providerId]=pref;Save(channelPreferencesFile,all);return Results.Ok(pref);
+    }
 }).RequireAuthorization();
 
 app.MapGet("/api/channel-preferences/{providerId}", (string providerId) => Results.Ok(PreferencesFor(providerId))).RequireAuthorization();
 app.MapPost("/api/channel-preferences/{providerId}/group", (string providerId, GroupVisibilityRequest req) =>
 {
-    var all = LoadChannelPreferences();
-    var pref = all.TryGetValue(providerId, out var existing) ? existing : new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase));
-    if (req.Hidden) pref.HiddenGroups.Add(req.Group); else pref.HiddenGroups.Remove(req.Group);
-    all[providerId] = pref; Save(channelPreferencesFile, all); return Results.Ok(pref);
+    lock (channelPreferencesLock)
+    {
+        var all = LoadChannelPreferences();
+        var pref = all.TryGetValue(providerId, out var existing) ? existing : new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase));
+        if (req.Hidden) pref.HiddenGroups.Add(req.Group); else pref.HiddenGroups.Remove(req.Group);
+        all[providerId] = pref; Save(channelPreferencesFile, all); return Results.Ok(pref);
+    }
 }).RequireAuthorization();
 app.MapPost("/api/channel-preferences/{providerId}/channel", (string providerId, ChannelPreferenceRequest req) =>
 {
-    var all = LoadChannelPreferences();
-    var pref = all.TryGetValue(providerId, out var existing) ? existing : new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase));
-    if (req.Hidden) pref.HiddenChannels.Add(req.ChannelKey); else pref.HiddenChannels.Remove(req.ChannelKey);
-    if (req.Alias is not null)
+    lock (channelPreferencesLock)
     {
-        var alias = req.Alias.Trim();
-        if (alias.Length == 0) pref.Aliases.Remove(req.ChannelKey); else pref.Aliases[req.ChannelKey] = alias[..Math.Min(alias.Length, 120)];
+        var all = LoadChannelPreferences();
+        var pref = all.TryGetValue(providerId, out var existing) ? existing : new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase));
+        if (req.Hidden) pref.HiddenChannels.Add(req.ChannelKey); else pref.HiddenChannels.Remove(req.ChannelKey);
+        if (req.Alias is not null)
+        {
+            var alias = req.Alias.Trim();
+            if (alias.Length == 0) pref.Aliases.Remove(req.ChannelKey); else pref.Aliases[req.ChannelKey] = alias[..Math.Min(alias.Length, 120)];
+        }
+        all[providerId] = pref; Save(channelPreferencesFile, all); return Results.Ok(pref);
     }
-    all[providerId] = pref; Save(channelPreferencesFile, all); return Results.Ok(pref);
 }).RequireAuthorization();
 app.MapPost("/api/channel-preferences/{providerId}/bulk", (string providerId, BulkChannelVisibilityRequest req, HttpContext ctx) =>
 {
     if (!CanManageProviderId(ctx, providerId)) return Results.Forbid();
-    var all = LoadChannelPreferences();
-    var existing = all.TryGetValue(providerId, out var current)
-        ? current
-        : new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase));
-    var groups = new HashSet<string>((req.HiddenGroups ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
-    var channels = new HashSet<string>((req.HiddenChannels ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
-    // A scoped edit changes only the specified keys, preserving filtered-out and unloaded entries.
-    if (req.GroupScope is not null) groups = MergeVisibilitySelection(existing.HiddenGroups, groups, req.GroupScope);
-    else if (req.HiddenGroups is null) groups = existing.HiddenGroups;
-    if (req.ChannelScope is not null) channels = MergeVisibilitySelection(existing.HiddenChannels, channels, req.ChannelScope);
-    else if (req.HiddenChannels is null) channels = existing.HiddenChannels;
-    all[providerId] = new ChannelPreferences(groups, channels, existing.Aliases);
-    Save(channelPreferencesFile, all);
-    return Results.Ok(all[providerId]);
+    lock (channelPreferencesLock)
+    {
+        var all = LoadChannelPreferences();
+        var existing = all.TryGetValue(providerId, out var current)
+            ? current
+            : new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase));
+        var groups = new HashSet<string>((req.HiddenGroups ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
+        var channels = new HashSet<string>((req.HiddenChannels ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
+        // A scoped edit changes only the specified keys, preserving filtered-out and unloaded entries.
+        if (req.GroupScope is not null) groups = MergeVisibilitySelection(existing.HiddenGroups, groups, req.GroupScope);
+        else if (req.HiddenGroups is null) groups = existing.HiddenGroups;
+        if (req.ChannelScope is not null) channels = MergeVisibilitySelection(existing.HiddenChannels, channels, req.ChannelScope);
+        else if (req.HiddenChannels is null) channels = existing.HiddenChannels;
+        all[providerId] = new ChannelPreferences(groups, channels, existing.Aliases);
+        Save(channelPreferencesFile, all);
+        return Results.Ok(all[providerId]);
+    }
 }).RequireAuthorization();
 
 app.MapPost("/api/channel-preferences/{providerId}/reset", (string providerId) =>
 {
-    var all = LoadChannelPreferences(); all.Remove(providerId); Save(channelPreferencesFile, all); return Results.NoContent();
+    lock (channelPreferencesLock)
+    {
+        var all = LoadChannelPreferences(); all.Remove(providerId); Save(channelPreferencesFile, all); return Results.NoContent();
+    }
 }).RequireAuthorization();
 
 app.MapGet("/api/catalogue-preferences/{providerId}", (string providerId, HttpContext ctx) =>
@@ -3079,12 +3102,15 @@ app.MapPost("/api/catalogue-preferences/{providerId}/category", (string provider
     if (!CanManageProviderId(ctx, providerId)) return Results.Forbid();
     var kind = (req.Kind ?? "").Trim().ToLowerInvariant();
     if (kind is not ("vod" or "series")) return Results.BadRequest("Kind must be vod or series.");
-    var all = LoadCataloguePreferences();
-    var pref = all.TryGetValue(providerId, out var existing) && existing is not null ? existing : new CataloguePreferences();
-    var set = kind == "vod" ? pref.HiddenVodCategories : pref.HiddenSeriesCategories;
-    if (req.Hidden) set.Add(req.CategoryId); else set.Remove(req.CategoryId);
-    all[providerId] = pref; Save(cataloguePreferencesFile, all);
-    return Results.Ok(pref);
+    lock (cataloguePreferencesLock)
+    {
+        var all = LoadCataloguePreferences();
+        var pref = all.TryGetValue(providerId, out var existing) && existing is not null ? existing : new CataloguePreferences();
+        var set = kind == "vod" ? pref.HiddenVodCategories : pref.HiddenSeriesCategories;
+        if (req.Hidden) set.Add(req.CategoryId); else set.Remove(req.CategoryId);
+        all[providerId] = pref; Save(cataloguePreferencesFile, all);
+        return Results.Ok(pref);
+    }
 }).RequireAuthorization();
 
 app.MapPost("/api/catalogue-preferences/{providerId}/item", (string providerId, CatalogueItemVisibilityRequest req, HttpContext ctx) =>
@@ -3092,12 +3118,15 @@ app.MapPost("/api/catalogue-preferences/{providerId}/item", (string providerId, 
     if (!CanManageProviderId(ctx, providerId)) return Results.Forbid();
     var kind = (req.Kind ?? "").Trim().ToLowerInvariant();
     if (kind is not ("vod" or "series")) return Results.BadRequest("Kind must be vod or series.");
-    var all = LoadCataloguePreferences();
-    var pref = all.TryGetValue(providerId, out var existing) && existing is not null ? existing : new CataloguePreferences();
-    var set = kind == "vod" ? pref.HiddenVodItems : pref.HiddenSeriesItems;
-    if (req.Hidden) set.Add(req.ItemId); else set.Remove(req.ItemId);
-    all[providerId] = pref; Save(cataloguePreferencesFile, all);
-    return Results.Ok(pref);
+    lock (cataloguePreferencesLock)
+    {
+        var all = LoadCataloguePreferences();
+        var pref = all.TryGetValue(providerId, out var existing) && existing is not null ? existing : new CataloguePreferences();
+        var set = kind == "vod" ? pref.HiddenVodItems : pref.HiddenSeriesItems;
+        if (req.Hidden) set.Add(req.ItemId); else set.Remove(req.ItemId);
+        all[providerId] = pref; Save(cataloguePreferencesFile, all);
+        return Results.Ok(pref);
+    }
 }).RequireAuthorization();
 
 app.MapPost("/api/catalogue-preferences/{providerId}/bulk", (string providerId, BulkCatalogueVisibilityRequest req, HttpContext ctx) =>
@@ -3105,34 +3134,40 @@ app.MapPost("/api/catalogue-preferences/{providerId}/bulk", (string providerId, 
     if (!CanManageProviderId(ctx, providerId)) return Results.Forbid();
     var kind = (req.Kind ?? "").Trim().ToLowerInvariant();
     if (kind is not ("vod" or "series")) return Results.BadRequest("Kind must be vod or series.");
-    var all = LoadCataloguePreferences();
-    var pref = all.TryGetValue(providerId, out var existing) && existing is not null ? existing : new CataloguePreferences();
-    var categories = new HashSet<string>((req.HiddenCategories ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
-    if (req.HiddenCategories is not null || req.CategoryScope is not null)
+    lock (cataloguePreferencesLock)
     {
-        if (req.CategoryScope is not null) categories = MergeVisibilitySelection(kind == "vod" ? pref.HiddenVodCategories : pref.HiddenSeriesCategories, categories, req.CategoryScope);
-        if (kind == "vod") pref.HiddenVodCategories = categories; else pref.HiddenSeriesCategories = categories;
+        var all = LoadCataloguePreferences();
+        var pref = all.TryGetValue(providerId, out var existing) && existing is not null ? existing : new CataloguePreferences();
+        var categories = new HashSet<string>((req.HiddenCategories ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
+        if (req.HiddenCategories is not null || req.CategoryScope is not null)
+        {
+            if (req.CategoryScope is not null) categories = MergeVisibilitySelection(kind == "vod" ? pref.HiddenVodCategories : pref.HiddenSeriesCategories, categories, req.CategoryScope);
+            if (kind == "vod") pref.HiddenVodCategories = categories; else pref.HiddenSeriesCategories = categories;
+        }
+        if (req.ReplaceItems || req.ItemScope is not null)
+        {
+            var items = new HashSet<string>((req.HiddenItems ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
+            if (req.ItemScope is not null) items = MergeVisibilitySelection(kind == "vod" ? pref.HiddenVodItems : pref.HiddenSeriesItems, items, req.ItemScope);
+            if (kind == "vod") pref.HiddenVodItems = items; else pref.HiddenSeriesItems = items;
+        }
+        all[providerId] = pref; Save(cataloguePreferencesFile, all);
+        return Results.Ok(pref);
     }
-    if (req.ReplaceItems || req.ItemScope is not null)
-    {
-        var items = new HashSet<string>((req.HiddenItems ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
-        if (req.ItemScope is not null) items = MergeVisibilitySelection(kind == "vod" ? pref.HiddenVodItems : pref.HiddenSeriesItems, items, req.ItemScope);
-        if (kind == "vod") pref.HiddenVodItems = items; else pref.HiddenSeriesItems = items;
-    }
-    all[providerId] = pref; Save(cataloguePreferencesFile, all);
-    return Results.Ok(pref);
 }).RequireAuthorization();
 
 app.MapPost("/api/catalogue-preferences/{providerId}/reset", (string providerId, CatalogueResetRequest req, HttpContext ctx) =>
 {
     if (!CanManageProviderId(ctx, providerId)) return Results.Forbid();
-    var all = LoadCataloguePreferences();
-    if (!all.TryGetValue(providerId, out var pref) || pref is null) return Results.NoContent();
-    var kind = (req.Kind ?? "all").Trim().ToLowerInvariant();
-    if (kind is "vod" or "all") { pref.HiddenVodCategories.Clear(); pref.HiddenVodItems.Clear(); }
-    if (kind is "series" or "all") { pref.HiddenSeriesCategories.Clear(); pref.HiddenSeriesItems.Clear(); }
-    all[providerId] = pref; Save(cataloguePreferencesFile, all);
-    return Results.NoContent();
+    lock (cataloguePreferencesLock)
+    {
+        var all = LoadCataloguePreferences();
+        if (!all.TryGetValue(providerId, out var pref) || pref is null) return Results.NoContent();
+        var kind = (req.Kind ?? "all").Trim().ToLowerInvariant();
+        if (kind is "vod" or "all") { pref.HiddenVodCategories.Clear(); pref.HiddenVodItems.Clear(); }
+        if (kind is "series" or "all") { pref.HiddenSeriesCategories.Clear(); pref.HiddenSeriesItems.Clear(); }
+        all[providerId] = pref; Save(cataloguePreferencesFile, all);
+        return Results.NoContent();
+    }
 }).RequireAuthorization();
 
 app.MapGet("/api/favourites", (HttpContext ctx) => Results.Ok(LoadFavourites(ctx))).RequireAuthorization();
@@ -4994,7 +5029,7 @@ async Task ProviderRefreshSchedulerLoop()
                     var updated=f.Keys.Count(k=>b.TryGetValue(k,out var z)&&(z.Name!=f[k].Name||z.Group!=f[k].Group||z.SourceUrl!=f[k].SourceUrl));
                     var unchanged=Math.Max(0,fresh.Count-added-updated);
                     channelCache[p.Id]=new ChannelCacheEntry(fresh,DateTimeOffset.UtcNow);SaveLiveChannelDiskCache(p.Id,fresh);EnsureAdultGroupsHidden(p.Id,fresh);
-                    if(!r.NewChannelsActive&&addedKeys.Length>0){var cpAll=LoadChannelPreferences();var cp=cpAll.TryGetValue(p.Id,out var cpx)?cpx:new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase));foreach(var k in addedKeys)cp.HiddenChannels.Add(k);cpAll[p.Id]=cp;Save(channelPreferencesFile,cpAll);}
+                    if(!r.NewChannelsActive&&addedKeys.Length>0){lock(channelPreferencesLock){var cpAll=LoadChannelPreferences();var cp=cpAll.TryGetValue(p.Id,out var cpx)?cpx:new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase));foreach(var k in addedKeys)cp.HiddenChannels.Add(k);cpAll[p.Id]=cp;Save(channelPreferencesFile,cpAll);}}
                     r.LastRefresh=DateTimeOffset.UtcNow;r.LastAdded=added;r.LastUpdated=updated;r.LastRemoved=removed;r.LastUnchanged=unchanged;all[p.Id]=pref;Save(libraryManagementFile,all);
                     AddProviderSyncEvent(p.Id,"scheduled",true,added,updated,removed,unchanged);
                 }

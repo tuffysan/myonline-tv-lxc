@@ -832,9 +832,12 @@ async function loadLiveEpgQuiet(){
 
 async function live(){
   if(!await ensureProvider()){content.innerHTML=noProvider();return}
-  await loadChannelPrefs();
   content.innerHTML='<div class=card>Loading channels…</div>';
-  try{const id=currentProvider,scope=privateScope();const rows=await perfCachedApi('channels:'+id,'/api/channels/'+id,30000,{timeoutMs:12000,attempts:1});if(id!==currentProvider||scope!==privateScope()||currentView!=='live')return;channels=rows;liveChannelsProvider=id;liveChannelsScope=scope;await loadLiveEpgQuiet();if(id===currentProvider&&scope===privateScope()&&currentView==='live')renderChannels()}
+  try{const id=currentProvider,scope=privateScope(),rows=await perfCachedApi('channels:'+id,'/api/channels/'+id,30000,{timeoutMs:12000,attempts:1});
+    const prefs=await api('/api/channel-preferences/'+encodeURIComponent(id));
+    if(id!==currentProvider||scope!==privateScope()||currentView!=='live')return;
+    channelPrefs={hiddenGroups:prefs.hiddenGroups||[],hiddenChannels:prefs.hiddenChannels||[],aliases:prefs.aliases||{}};
+    channels=rows;liveChannelsProvider=id;liveChannelsScope=scope;await loadLiveEpgQuiet();if(id===currentProvider&&scope===privateScope()&&currentView==='live')renderChannels()}
   catch(e){content.innerHTML=errorCard(e)}
 }
 function mobile371Quality(c){
@@ -2129,11 +2132,13 @@ function guideStart(kind){
 }
 async function guide(){
   if(!await ensureProvider()){content.innerHTML=noProvider();return}
-  await loadChannelPrefs();content.innerHTML='<div class=card>Loading EPG…</div>';
+  content.innerHTML='<div class=card>Loading EPG…</div>';
   try{
     const id=currentProvider,scope=privateScope(),windowName=guideWindow,start=guideStart(windowName),hours=windowName==='tomorrow'?24:windowName==='tonight'?10:7;
     const [rows,programmes]=await Promise.all([perfCachedApi('channels:'+id,'/api/channels/'+id,30000,{timeoutMs:12000,attempts:1}),perfCachedApi('epg:'+id+':'+windowName,'/api/epg/'+id+'?hours='+hours+'&start='+encodeURIComponent(start.toISOString()),60000,{timeoutMs:12000,attempts:1})]);
+    const prefs=await api('/api/channel-preferences/'+encodeURIComponent(id));
     if(currentView!=='guide'||id!==currentProvider||scope!==privateScope()||windowName!==guideWindow)return;
+    channelPrefs={hiddenGroups:prefs.hiddenGroups||[],hiddenChannels:prefs.hiddenChannels||[],aliases:prefs.aliases||{}};
     channels=rows;epg=programmes;liveChannelsProvider=id;liveChannelsScope=scope;renderGuide(start,hours);
   }catch(e){content.innerHTML=errorCard(e)}
 }
@@ -3130,7 +3135,7 @@ async function savePersonalIptvConnection(){
 
 async function renderPersonalLiveVisibility(){
   const box=$('#personalSourcePanel'),epoch=++personalEditorEpoch,id=personalSourceEditorProviderId;box.innerHTML='<p class=muted>Loading Live TV groups and channels…</p>';
-  try{currentProvider=id;const [prefs,all]=await Promise.all([api('/api/channel-preferences/'+encodeURIComponent(id)),api('/api/channels/'+encodeURIComponent(id)+'?includeHidden=true')]);if(!box.isConnected||epoch!==personalEditorEpoch)return;channelPrefs={hiddenGroups:prefs.hiddenGroups||[],hiddenChannels:prefs.hiddenChannels||[],aliases:prefs.aliases||{}};const groups=[...new Set(all.map(c=>c.group).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+  try{currentProvider=id;const all=await api('/api/channels/'+encodeURIComponent(id)+'?includeHidden=true');const prefs=await api('/api/channel-preferences/'+encodeURIComponent(id));if(!box.isConnected||epoch!==personalEditorEpoch)return;channelPrefs={hiddenGroups:prefs.hiddenGroups||[],hiddenChannels:prefs.hiddenChannels||[],aliases:prefs.aliases||{}};const groups=[...new Set(all.map(c=>c.group).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
     const adultGroups=groups.filter(lmIsAdultGroup),adultChannels=all.filter(c=>lmIsAdultGroup(c.group));
     box.innerHTML=`<div class=sectionHead><div><h3>Live TV visibility</h3><p class=muted>Changes save immediately. Hiding a group also hides its channels; individual choices are preserved.</p></div><button class=btn onclick=resetPersonalLiveVisibility()>Show all</button></div><div class=obSelectionSummary id=personalLiveSummary aria-live=polite></div><div class=sourceSaveStatus role=status></div><div class=sourceLiveGrid><section class=sourceConfigSection><div class=iptvStats><b>${groups.length}</b> groups · <b>${all.length}</b> channels loaded · <b>${adultGroups.length}</b> Adult (18+) groups · <b>${adultChannels.length}</b> Adult channels</div><div class=iptvFilterToolbar><input id=personalGroupSearch aria-label="Search groups" placeholder="Search groups…" oninput=filterPersonalLiveGroups()><select id=personalGroupFilter aria-label="Group visibility filter" onchange=filterPersonalLiveGroups()><option value=all>All groups</option><option value=adult>Adult (18+)</option><option value=active>Active only</option><option value=inactive>Inactive only</option></select><button class="btn danger" onclick=personalSetAdultGroups(true)>Enable Adult (18+)</button><button class=btn onclick=personalSetAdultGroups(false)>Disable Adult</button><button class=btn onclick=refreshPersonalLiveDiagnostics()>Reload Live TV</button></div><div id=personalAdultDiagnostic class=muted>${adultGroups.length?`Detected Adult groups: ${adultGroups.map(esc).join(', ')}`:'No Adult (18+) groups detected in the loaded channel catalogue.'}</div><div class=obPickerHead><div><h4>Groups</h4><small id=personalGroupMatchCount class=muted></small></div><div class=obBulkActions><button class=btn onclick=personalSetVisibleGroups(true)>Select matches</button><button class=btn onclick=personalSetVisibleGroups(false)>Uncheck matches</button><button class=btn onclick=personalClearGroupFilters()>Clear filter</button></div></div><div class=manageList id=personalGroupList>${groups.map(g=>`<label data-personal-group-row data-name="${escAttr(g.toLowerCase())}" data-adult="${lmIsAdultGroup(g)?'true':'false'}"><input data-personal-group value="${escAttr(g)}" type=checkbox ${channelPrefs.hiddenGroups.includes(g)?'':'checked'} onchange='personalLiveChanged(this,"group")'> ${esc(g)} ${lmIsAdultGroup(g)?'<span class="adultGroupBadge">18+</span>':''}</label>`).join('')||'<span class=muted>No groups found.</span>'}</div></section><section class=sourceConfigSection><div class=obPickerHead><div><h4>Channels</h4><small id=personalChannelMatchCount class=muted></small></div><div class=obBulkActions><button class=btn onclick=personalSetAllChannels(true)>Show matches</button><button class=btn onclick=personalSetAllChannels(false)>Hide matches</button></div></div><div class=iptvFilterToolbar><input id=sourceLiveSearch aria-label="Search channels" placeholder="Search channels" oninput=filterPersonalLiveChannels()><select id=personalChannelGroup aria-label="Channel group" onchange=filterPersonalLiveChannels()><option value="">All groups</option>${groups.map(g=>`<option value="${escAttr(g)}">${esc(g)}</option>`).join('')}</select><select id=personalChannelFilter aria-label="Channel visibility" onchange=filterPersonalLiveChannels()><option value=all>All channels</option><option value=active>Visible</option><option value=inactive>Hidden</option></select></div><div id=sourceLiveChannels class=manageList>${all.map(c=>personalLiveChannelRow(c)).join('')}</div></section></div>`;window._personalLiveChannels=all;personalLiveSummary();
     filterPersonalLiveGroups();filterPersonalLiveChannels();
@@ -3322,7 +3327,7 @@ async function iptvApplyRules(){
 async function renderIptvManagerOverview(){
   const box=$('#personalSourcePanel'),p=window._personalProvider,id=personalSourceEditorProviderId,epoch=++personalEditorEpoch;box.innerHTML='<p class=muted>Loading IPTV Manager…</p>';
   try{
-    currentProvider=id;const [live,syncDiag,cp,mp]=await Promise.all([api('/api/channels/'+encodeURIComponent(id)),api('/api/providers/'+encodeURIComponent(id)+'/sync-diagnostics').catch(()=>null),api('/api/channel-preferences/'+encodeURIComponent(id)),api('/api/catalogue-preferences/'+encodeURIComponent(id))]);
+    currentProvider=id;const [live,syncDiag,mp]=await Promise.all([api('/api/channels/'+encodeURIComponent(id)),api('/api/providers/'+encodeURIComponent(id)+'/sync-diagnostics').catch(()=>null),api('/api/catalogue-preferences/'+encodeURIComponent(id))]);const cp=await api('/api/channel-preferences/'+encodeURIComponent(id));
     let vod=[],series=[];if(p?.type==='xtream'){[vod,series]=await Promise.all([api(`/api/vod/${encodeURIComponent(id)}/categories?includeHidden=true`),api(`/api/series/${encodeURIComponent(id)}/categories?includeHidden=true`)])}
     if(!box.isConnected||epoch!==personalEditorEpoch)return;
     channelPrefs={hiddenGroups:cp.hiddenGroups||[],hiddenChannels:cp.hiddenChannels||[],aliases:cp.aliases||{}};cataloguePrefs={hiddenVodCategories:[],hiddenVodItems:[],hiddenSeriesCategories:[],hiddenSeriesItems:[],...mp};

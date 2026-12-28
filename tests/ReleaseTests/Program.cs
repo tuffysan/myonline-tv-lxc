@@ -382,6 +382,12 @@ internal static class Program
             livePref=await Call(a,HttpMethod.Post,channelRoute,new{channelScope=new[]{"inside-channel"},hiddenChannels=Array.Empty<string>()});
             T.Assert(livePref.GetProperty("hiddenChannels").EnumerateArray().Select(x=>x.GetString()).SequenceEqual(new[]{"outside-channel"}),"scoped channel edit preserves unavailable channels");
             await Call(b,HttpMethod.Post,channelRoute,new{channelScope=new[]{"outside-channel"},hiddenChannels=Array.Empty<string>()},expected:HttpStatusCode.Forbidden);
+            await Task.WhenAll(Enumerable.Range(0,12).Select(i=>Call(a,HttpMethod.Post,catRoute,new{kind="vod",itemScope=new[]{$"concurrent-{i}"},hiddenItems=new[]{$"concurrent-{i}"}})));
+            cat=await Call(a,HttpMethod.Get,$"/api/catalogue-preferences/{ap}");
+            T.Assert(cat.GetProperty("hiddenVodItems").GetArrayLength()==14,"concurrent scoped edits preserve all titles");
+            await Task.WhenAll(Enumerable.Range(0,12).Select(i=>Call(a,HttpMethod.Post,channelRoute,new{channelScope=new[]{$"concurrent-{i}"},hiddenChannels=new[]{$"concurrent-{i}"}})));
+            livePref=await Call(a,HttpMethod.Get,$"/api/channel-preferences/{ap}");
+            T.Assert(livePref.GetProperty("hiddenChannels").GetArrayLength()==13,"concurrent scoped edits preserve all channels");
             T.Pass("Scoped channel and catalogue selections preserve unrelated visibility and provider ownership");
             T.Pass(".NET multi-user account/profile/provider isolation black-box regression");
         }finally{Stop(p);try{Directory.Delete(data,true);}catch{}}
