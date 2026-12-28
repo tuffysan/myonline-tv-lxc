@@ -5,13 +5,45 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      publish_version:
+        description: 'Exact canonical release tag (e.g. v41.3.1); leave blank to build and validate only'
+        required: false
+        type: string
+        default: ''
+
+concurrency:
+  group: myonlinetv-release
+  cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  windows-gates:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile release regressions
+        run: dotnet build tests/ReleaseTests/ReleaseTests.csproj -c Release
+      - name: Run existing Windows release gates
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./scripts/Test-DistributionDependencies.ps1
+          ./tests/distribution_dependencies.Tests.ps1
+          ./tests/security_static.Tests.ps1
+          ./tests/source_regression.Tests.ps1
+          ./scripts/PRODUCTION-GATE-v30.ps1
+
   release:
+    needs: windows-gates
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout tagged commit
@@ -28,6 +60,19 @@ jobs:
           test -n "${VERSION}"
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "VERSION=${VERSION}"
+
+      - name: Validate explicit cloud publication request
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_version != ''
+        shell: bash
+        env:
+          REQUESTED_TAG: ${{ inputs.publish_version }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/main"
+          [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "${REQUESTED_TAG}" = "v${VERSION}"
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
 
       - name: Validate tag matches VERSION
         if: startsWith(github.ref, 'refs/tags/')
@@ -73,6 +118,16 @@ jobs:
           set -euo pipefail
           find . -name '*.sh' -print0 | xargs -0 -n1 bash -n
           node --check app/wwwroot/app.js
+          node --check app/wwwroot/mobile.js
+          node --check app/wwwroot/continue-watching.js
+          node --check app/wwwroot/sw.js
+
+      - name: Device browser regression tests
+        run: |
+          npm install --prefix tests/mobile
+          cd tests/mobile
+          npx playwright install --with-deps chromium
+          npm test
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v5
@@ -192,15 +247,41 @@ jobs:
           sha256sum -c SHA256SUMS-RELEASE.txt
           echo "Release checksums verified."
 
-      - name: Publish GitHub Release resiliently
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Create immutable release tag after successful gates
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_version != ''
         shell: bash
         env:
+          REQUESTED_TAG: ${{ inputs.publish_version }}
+          VERSION: ${{ steps.version.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/main"
+          test "${REQUESTED_TAG}" = "v${VERSION}"
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "${GITHUB_SHA}"
+          git fetch origin --tags
+          test -z "$(git ls-remote --tags origin "refs/tags/${REQUESTED_TAG}" "refs/tags/v.${VERSION}")"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq '.[].tag_name' > /tmp/known-release-tags
+          git tag --list >> /tmp/known-release-tags
+          export VERSION
+          pwsh -NoLogo -NoProfile -Command '. ./scripts/Release-VersionGuard.ps1; Assert-ReleaseVersion $env:VERSION @(Get-Content /tmp/known-release-tags)'
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' tag -a "${REQUESTED_TAG}" -m "MyOnline TV ${REQUESTED_TAG}" "${GITHUB_SHA}"
+          git push origin "refs/tags/${REQUESTED_TAG}"
+          test "$(git ls-remote origin "refs/tags/${REQUESTED_TAG}^{}" | cut -f1)" = "${GITHUB_SHA}"
+
+      - name: Publish GitHub Release resiliently
+        if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish_version != '')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.publish_version }}
+        run: |
+          set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
-          TAG="${GITHUB_REF_NAME}"
+          TAG="${REQUESTED_TAG:-${GITHUB_REF_NAME}}"
+          [[ "${TAG}" == "v${VERSION}" || "${TAG}" == "v.${VERSION}" ]]
+          test "$(git rev-list -n 1 "${TAG}")" = "${GITHUB_SHA}"
           APP="myonline-tv-web-v${VERSION}-linux-x64.tar.gz"
           SRC="myonline-tv-lxc-v${VERSION}-source.tar.gz"
           REQUIRED=("${APP}" "${SRC}" "SHA256SUMS-RELEASE.txt" "release.json")
@@ -211,11 +292,16 @@ jobs:
 
           # Create the release metadata without assets. If a previous attempt
           # created a partial release for this tag, resume it instead.
-          if gh release view "${TAG}" >/dev/null 2>&1; then
+          if gh release view "${TAG}" --json isDraft,isPrerelease,assets > /tmp/existing-release; then
+            if jq -e '(.isDraft|not) and (.isPrerelease|not) and (.assets | length >= 4)' /tmp/existing-release >/dev/null; then
+              echo "::error::Existing stable release must not be overwritten."
+              exit 1
+            fi
             echo "Release ${TAG} already exists; resuming asset publication."
           else
             gh release create "${TAG}" \
               --verify-tag \
+              --draft \
               --generate-notes \
               --title "${TAG}"
           fi
@@ -279,6 +365,15 @@ jobs:
             SIZE="$(jq -r --arg name "${f}" '.assets[] | select(.name == $name) | .size' <<<"${RELEASE_JSON}")"
             echo "Verified GitHub asset: ${f} (${SIZE} bytes)"
           done
+
+          # Verify the actual uploaded assets before exposing the new stable release.
+          VERIFY_DIR="$(mktemp -d)"
+          trap 'rm -rf "${VERIFY_DIR}"' EXIT
+          gh release download "${TAG}" --dir "${VERIFY_DIR}" --pattern "${APP}" --pattern "${SRC}" --pattern SHA256SUMS-RELEASE.txt --pattern release.json
+          for f in "${REQUIRED[@]}"; do
+            cmp "${f}" "${VERIFY_DIR}/${f}"
+          done
+          (cd "${VERIFY_DIR}" && sha256sum -c SHA256SUMS-RELEASE.txt)
 
           # Normalize a resumed draft/prerelease only after all assets are verified,
           # then mark this complete release as latest.
