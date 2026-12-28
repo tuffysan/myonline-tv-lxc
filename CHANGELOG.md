@@ -1,8 +1,9 @@
-## Unreleased — Playback controls
+## v41.3.2 — Playback controls
 
 - Add Stop to the web movie/series and Live TV players, the TV playback menu and supported MediaStop keys.
 - Stop releases active and late-arriving stream sessions, cancels playback recovery and preserves Continue Watching before unloading.
 - Add responsive and cancellation regression tests for mobile, tablet, desktop and TV browsers.
+- Derive the web project package version from VERSION, matching the assembly, file and runtime version.
 
 ## v41.3.1 — Cross-device navigation, layout and distribution
 
