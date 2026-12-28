@@ -780,6 +780,16 @@ ChannelPreferences PreferencesFor(string providerId)
         : new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase));
 }
 
+// Both hidden and visible selections are explicit for scoped updates; legacy full replacements still work.
+static HashSet<string> MergeVisibilitySelection(IEnumerable<string> existing, IEnumerable<string> hidden, IEnumerable<string> scope)
+{
+    var keys = new HashSet<string>(scope.Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
+    var result = new HashSet<string>(existing, StringComparer.OrdinalIgnoreCase);
+    result.ExceptWith(keys);
+    result.UnionWith(hidden.Where(keys.Contains));
+    return result;
+}
+
 Dictionary<string, CataloguePreferences> LoadCataloguePreferences() =>
     Load<Dictionary<string, CataloguePreferences>>(cataloguePreferencesFile) ?? new(StringComparer.OrdinalIgnoreCase);
 
@@ -3043,6 +3053,11 @@ app.MapPost("/api/channel-preferences/{providerId}/bulk", (string providerId, Bu
         : new ChannelPreferences(new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase));
     var groups = new HashSet<string>((req.HiddenGroups ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
     var channels = new HashSet<string>((req.HiddenChannels ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
+    // A scoped edit changes only the specified keys, preserving filtered-out and unloaded entries.
+    if (req.GroupScope is not null) groups = MergeVisibilitySelection(existing.HiddenGroups, groups, req.GroupScope);
+    else if (req.HiddenGroups is null) groups = existing.HiddenGroups;
+    if (req.ChannelScope is not null) channels = MergeVisibilitySelection(existing.HiddenChannels, channels, req.ChannelScope);
+    else if (req.HiddenChannels is null) channels = existing.HiddenChannels;
     all[providerId] = new ChannelPreferences(groups, channels, existing.Aliases);
     Save(channelPreferencesFile, all);
     return Results.Ok(all[providerId]);
@@ -3093,10 +3108,15 @@ app.MapPost("/api/catalogue-preferences/{providerId}/bulk", (string providerId, 
     var all = LoadCataloguePreferences();
     var pref = all.TryGetValue(providerId, out var existing) && existing is not null ? existing : new CataloguePreferences();
     var categories = new HashSet<string>((req.HiddenCategories ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
-    if (kind == "vod") pref.HiddenVodCategories = categories; else pref.HiddenSeriesCategories = categories;
-    if (req.ReplaceItems)
+    if (req.HiddenCategories is not null || req.CategoryScope is not null)
+    {
+        if (req.CategoryScope is not null) categories = MergeVisibilitySelection(kind == "vod" ? pref.HiddenVodCategories : pref.HiddenSeriesCategories, categories, req.CategoryScope);
+        if (kind == "vod") pref.HiddenVodCategories = categories; else pref.HiddenSeriesCategories = categories;
+    }
+    if (req.ReplaceItems || req.ItemScope is not null)
     {
         var items = new HashSet<string>((req.HiddenItems ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
+        if (req.ItemScope is not null) items = MergeVisibilitySelection(kind == "vod" ? pref.HiddenVodItems : pref.HiddenSeriesItems, items, req.ItemScope);
         if (kind == "vod") pref.HiddenVodItems = items; else pref.HiddenSeriesItems = items;
     }
     all[providerId] = pref; Save(cataloguePreferencesFile, all);
@@ -5706,10 +5726,10 @@ sealed class CataloguePreferences
 record CatalogueCategoryVisibilityRequest(string? Kind, string CategoryId, bool Hidden);
 record CatalogueItemVisibilityRequest(string? Kind, string ItemId, bool Hidden);
 record CatalogueResetRequest(string? Kind);
-record BulkCatalogueVisibilityRequest(string? Kind, string[]? HiddenCategories, string[]? HiddenItems, bool ReplaceItems = false);
+record BulkCatalogueVisibilityRequest(string? Kind, string[]? HiddenCategories, string[]? HiddenItems, bool ReplaceItems = false, string[]? CategoryScope = null, string[]? ItemScope = null);
 record ViewerProfile(string Id, string Name, bool IsKids, string Icon, string? OwnerUsername = null);
 record ViewerProfileInput(string? Id, string? Name, bool IsKids, string? Icon, string? OwnerUsername = null);
-record BulkChannelVisibilityRequest(string[]? HiddenGroups, string[]? HiddenChannels);
+record BulkChannelVisibilityRequest(string[]? HiddenGroups, string[]? HiddenChannels, string[]? GroupScope = null, string[]? ChannelScope = null);
 sealed class LibraryManagementPreferences
 {
     public Dictionary<string,GroupQualityRule> Groups { get; set; } = new(StringComparer.OrdinalIgnoreCase);

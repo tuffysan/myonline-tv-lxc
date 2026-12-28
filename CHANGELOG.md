@@ -1,3 +1,11 @@
+## Unreleased — Channel and content management
+
+- Make Live TV group/channel and movie/series visibility management responsive, searchable and scoped to the current selection; show effective channel visibility, save progress and errors, and preserve unrelated hidden selections and aliases.
+- Guard asynchronous configuration and category navigation from stale responses.
+- Add searchable in-player channel switching with keyboard/remote navigation and a stable fullscreen host; release the old stream on a switch.
+- Display measured live buffer duration, adapt the HLS buffer after repeated stalls, and consolidate throttled recovery so the player does not repeatedly reconnect during a pause.
+- Extend browser regression tests for visibility, save failures, channel switching and responsive settings layouts.
+
 ## v41.3.2 — Playback controls
 
 - Add Stop to the web movie/series and Live TV players, the TV playback menu and supported MediaStop keys.

@@ -318,3 +318,59 @@ html.isMobile .mobile371PlayerStage:not(.hasLiveVideo) #liveDetails{display:none
 html.isTablet .unifiedVideoPlayer .playbackStopButton{width:44px;height:44px}
 html.isMobile .premiumLiveControls .playbackStopButton,html.isTablet .premiumLiveControls .playbackStopButton{min-height:44px}
 .playbackStopButton:focus-visible{outline:2px solid #82ddff;outline-offset:3px}
+
+/* Source visibility: the same controls work with touch, keyboard and TV remotes. */
+.sourceConfigPanel,.sourceConfigPanel>*{min-width:0;max-width:100%}
+.sourceConfigPanel .sourceLiveGrid{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:16px}
+.sourceConfigPanel .sourceConfigSection{min-width:0;border:1px solid var(--border,#303747);border-radius:14px;padding:12px}
+.sourceConfigPanel .sourceConfigSection .iptvStats{display:block;overflow-wrap:anywhere}
+.sourceConfigPanel .iptvFilterToolbar{position:static;display:flex;align-items:stretch;gap:8px;flex-wrap:wrap}
+.sourceConfigPanel .iptvFilterToolbar>input:not([type=checkbox]),.sourceConfigPanel .iptvFilterToolbar>select{flex:1 1 160px;min-width:0;max-width:100%;width:auto}
+.sourceConfigPanel .iptvFilterToolbar>.btn,.sourceConfigPanel .obBulkActions>.btn,.sourceConfigPanel .iptvManagerHeadActions>.btn{min-width:0;flex:1 1 auto;white-space:normal;overflow-wrap:anywhere}
+.sourceConfigPanel .obPickerHead,.sourceConfigPanel .iptvManagerHead,.sourceConfigPanel .sectionHead{flex-wrap:wrap;gap:8px}
+.sourceConfigPanel .obBulkActions,.sourceConfigPanel .iptvManagerHeadActions{display:flex;flex-wrap:wrap;max-width:100%}
+.sourceConfigPanel #personalGroupList,.sourceConfigPanel #sourceLiveChannels,.sourceConfigPanel #iptvCategoryList,.sourceConfigPanel .sourceTitleRows{max-height:clamp(240px,48vh,560px);overflow:auto;overscroll-behavior:contain}
+.sourceConfigPanel #sourceCatalogueItems{max-height:none;overflow:visible}
+.sourceConfigPanel .manageList>label,.sourceConfigPanel .sourceTitleRows>label{display:flex!important;align-items:center;gap:12px;min-height:44px;padding:8px 10px;border:1px solid var(--line,#303747);border-radius:8px;cursor:pointer;overflow-wrap:anywhere}
+.sourceConfigPanel [data-iptv-item],.sourceConfigPanel [data-personal-group-row],.sourceConfigPanel [data-source-search],.sourceConfigPanel [data-iptv-category]{min-width:0}
+.sourceConfigPanel [hidden],.liveChannelPicker [hidden]{display:none!important}
+.sourceConfigPanel .manageList input[type=checkbox],.sourceConfigPanel .checkline input[type=checkbox]{width:22px;height:22px;min-width:22px;flex:none;accent-color:#69caff}
+.sourceConfigPanel .manageList span,.sourceTitleRows span{min-width:0;white-space:normal}
+.sourceConfigPanel .channelVisibilityBadge{font-weight:600;opacity:1}
+.sourceConfigPanel .sourceSaveStatus{min-height:1.55em;margin:4px 0 10px;color:var(--text,#e8eef9);overflow-wrap:anywhere}
+.sourceEditTabs .btn,.sourceConfigPanel .btn,.sourceConfigPanel select,.sourceConfigPanel input:not([type=checkbox]){min-height:44px}
+.sourceEditTabs .btn:focus-visible,.sourceConfigPanel :is(button,input,select):focus-visible,.liveChannelPicker :is(button,input,select):focus-visible{outline:3px solid #82ddff;outline-offset:2px}
+.sourceConfigPanel label:focus-within{outline:2px solid #82ddff;outline-offset:-2px}
+html.isTV .sourceConfigPanel .btn,html.isTV .sourceEditTabs .btn,html.isTV .sourceConfigPanel label{min-height:52px}
+#libraryManagementBody .lmGroupCard,#libraryManagementBody .manageChannel{min-width:0;overflow-wrap:anywhere}
+#libraryManagementBody button,#libraryManagementBody select,#libraryManagementBody input:not([type=checkbox]){min-height:44px}
+@media(max-width:1050px){.sourceConfigPanel .sourceLiveGrid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){
+  .sourceEditTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sourceEditTabs .btn{min-width:0;white-space:normal}
+  .sourceConfigPanel .sourceConfigSection{padding:10px}
+  .sourceConfigPanel .iptvFilterToolbar>input:not([type=checkbox]),.sourceConfigPanel .iptvFilterToolbar>select{flex-basis:100%}
+  .sourceConfigPanel .iptvDashboard{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+/* Fullscreen belongs to the stable host, not the channel video replaced on zap. */
+#playerWrap:fullscreen,#mediaPlayer:fullscreen{background:#05070a;display:flex;justify-content:center;align-items:center;width:100%;height:100%;overflow:auto}
+#playerWrap:fullscreen>.livePlayer,#mediaPlayer:fullscreen>.livePlayer{width:100%;height:100%;display:flex;flex-direction:column;justify-content:center;min-height:0}
+#playerWrap:fullscreen .livePlayer video,#mediaPlayer:fullscreen .livePlayer video{flex:1;min-height:0;width:100%;max-height:calc(100vh - 112px);object-fit:contain}
+.liveStatusRow{flex-wrap:wrap;gap:8px}
+#liveBufferStatus{font-variant-numeric:tabular-nums}
+.premiumLiveControls .btn{min-height:44px;white-space:normal}
+.liveChannelPicker{box-sizing:border-box;width:min(680px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:82vh;margin:auto;padding:16px;color:var(--text,#eef5ff);background:#151b26;border:1px solid #435069;border-radius:16px;box-shadow:0 12px 60px #000b;overflow:auto;z-index:10000}
+.liveChannelPicker::backdrop{background:#000b}
+.liveChannelPicker:not([open]){display:none}
+.livePickerHeader,.livePickerFilters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
+.livePickerHeader{justify-content:space-between}
+.livePickerHeader h3{margin:0}
+.livePickerFilters input,.livePickerFilters select{flex:1 1 150px;min-width:0;min-height:44px;color:#eef5ff;background:#222b3b}
+.livePickerRows{display:grid;gap:6px;max-height:46vh;overflow:auto;padding:5px;overscroll-behavior:contain}
+.livePickerChannel{display:flex;justify-content:space-between;text-align:left;align-items:center;gap:12px;padding:10px 12px;border:1px solid #435069;border-radius:10px;background:#222b3b;color:#eef5ff;min-height:48px;cursor:pointer}
+.livePickerChannel span{min-width:0;overflow-wrap:anywhere}.livePickerChannel small{display:block;color:#aab8cd}
+.livePickerChannel[aria-current=true]{border:2px solid #82ddff}
+.livePickerNow{font-size:.85em;color:#82ddff}
+.liveChannelPicker .btn{min-height:44px}
+html.isTV .livePickerChannel,html.isTV .liveChannelPicker .btn{min-height:56px;font-size:1.12rem}
+@media(max-width:600px){.liveChannelPicker{padding:12px}.livePickerFilters>*{flex-basis:100%}.premiumLiveControls .btn{flex:1 1 100px}}

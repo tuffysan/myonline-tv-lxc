@@ -735,6 +735,7 @@ async function hideChannel(key){if(!confirm('Hide this channel?'))return;await j
 const LIVE_RECENTS_KEY='myonline-live-recents-v1';
 let liveSelectedIndex=0;
 let liveVisibleRows=[];
+let liveChannelsProvider=null,liveChannelsScope=null;
 let liveCurrentChannel=null;
 
 function getLiveRecents(){
@@ -766,20 +767,53 @@ function liveStatus(text,kind=''){
   if(el){el.textContent=text;el.className='livePlaybackStatus '+kind}
 }
 function channelByKey(key){return channels.find(c=>String(c.key)===String(key))}
+function livePlayerChannelRows(){
+  if(liveChannelsProvider!==currentProvider||liveChannelsScope!==privateScope())return [];
+  return channels.filter(c=>!isChannelHidden(c));
+}
 function stepLiveChannel(delta){
-  if(!liveVisibleRows.length)return;
-  let i=liveCurrentChannel?liveVisibleRows.findIndex(c=>c.key===liveCurrentChannel.key):liveSelectedIndex;
-  if(i<0)i=0;
-  i=(i+delta+liveVisibleRows.length)%liveVisibleRows.length;
-  liveSelectedIndex=i;
-  const c=liveVisibleRows[i];
-  playLive(c.key,c.name);
+  const all=livePlayerChannelRows();const eligible=new Set(all.map(c=>c.key));
+  let rows=currentView==='live'?liveVisibleRows.filter(c=>eligible.has(c.key)):all;
+  if(!rows.length||liveCurrentChannel&&!rows.some(c=>c.key===liveCurrentChannel.key))rows=all;
+  if(!rows.length)return;
+  let i=liveCurrentChannel?rows.findIndex(c=>c.key===liveCurrentChannel.key):liveSelectedIndex;
+  if(i<0)i=delta>0?-1:0;
+  i=(i+delta+rows.length)%rows.length;
+  const c=rows[i];liveSelectedIndex=Math.max(0,liveVisibleRows.findIndex(x=>x.key===c.key));
+  playLive(c.key,channelName(c));
 }
 function toggleLiveFullscreen(){
-  const el=document.querySelector('.playerCard');
+  const liveCard=document.querySelector('.livePlayer');
+  const el=liveCard?.parentElement||document.querySelector('.playerCard');
   if(!el)return;
   if(document.fullscreenElement)document.exitFullscreen?.();
-  else el.requestFullscreen?.();
+  else el.requestFullscreen?.().catch(()=>{});
+}
+function openLiveChannelPicker(){
+  const card=$('.livePlayer');if(!card)return;
+  const old=card.querySelector('#liveChannelPicker');if(old){old.remove();return}
+  const rows=livePlayerChannelRows(),button=card.querySelector('#liveChannelPickerButton');
+  const dialog=document.createElement('dialog');dialog.id='liveChannelPicker';dialog.className='liveChannelPicker';dialog.setAttribute('aria-labelledby','liveChannelPickerTitle');
+  dialog.innerHTML=`<div class=livePickerHeader><h3 id=liveChannelPickerTitle>Switch channel</h3><button class=btn type=button data-close-picker>Close</button></div><div class=livePickerFilters><input id=livePickerSearch type=search aria-label="Search channels" placeholder="Search channels"><select id=livePickerGroup aria-label="Choose channel group"><option value="">All groups</option>${[...new Set(rows.map(c=>c.group).filter(Boolean))].sort().map(g=>`<option value="${escAttr(g)}">${esc(g)}</option>`).join('')}</select></div><div id=livePickerCount aria-live=polite class=muted></div><div id=livePickerRows class=livePickerRows></div><button class=btn id=livePickerMore hidden>Show more channels</button>`;
+  card.append(dialog);let limit=100;
+  const search=dialog.querySelector('#livePickerSearch'),group=dialog.querySelector('#livePickerGroup'),host=dialog.querySelector('#livePickerRows'),more=dialog.querySelector('#livePickerMore');
+  const close=()=>{if(dialog.open&&dialog.close)dialog.close();dialog.remove();if(button?.isConnected){button.setAttribute('aria-expanded','false');button.focus({preventScroll:true})}};
+  const render=()=>{
+    const q=search.value.trim().toLowerCase(),matched=rows.filter(c=>(!group.value||c.group===group.value)&&(!q||(channelName(c)+' '+(c.group||'')).toLowerCase().includes(q)));
+    dialog.querySelector('#livePickerCount').textContent=`${matched.length} channels · ${Math.min(limit,matched.length)} shown`;
+    host.replaceChildren();
+    for(const c of matched.slice(0,limit)){
+      const item=document.createElement('button');item.type='button';item.className='livePickerChannel';const current=c.key===liveCurrentChannel?.key;
+      item.innerHTML=`<span><b>${esc(channelName(c))}</b><small>${esc(c.group||'Live TV')}</small></span>${current?'<span class=livePickerNow>Playing</span>':''}`;
+      if(current)item.setAttribute('aria-current','true');
+      item.onclick=()=>{close();if(!current)playLive(c.key,channelName(c))};host.append(item)
+    }
+    if(!matched.length)host.textContent='No matching channels.';
+    more.hidden=matched.length<=limit
+  };
+  search.oninput=group.onchange=()=>{limit=100;render()};more.onclick=()=>{limit+=100;render();host.children[Math.max(0,limit-100)]?.focus()};
+  dialog.querySelector('[data-close-picker]').onclick=close;dialog.addEventListener('cancel',e=>{e.preventDefault();close()});dialog.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close()}});
+  render();button?.setAttribute('aria-expanded','true');if(dialog.showModal)dialog.showModal();else dialog.setAttribute('open','');if(document.documentElement.classList.contains('isTV'))(host.querySelector('[aria-current=true]')||host.querySelector('button')||search).focus();else search.focus()
 }
 function liveOverlay(c){
   const pg=liveProgramFor(c);
@@ -800,7 +834,7 @@ async function live(){
   if(!await ensureProvider()){content.innerHTML=noProvider();return}
   await loadChannelPrefs();
   content.innerHTML='<div class=card>Loading channels…</div>';
-  try{channels=await perfCachedApi('channels:'+currentProvider,'/api/channels/'+currentProvider,30000,{timeoutMs:12000,attempts:1});await loadLiveEpgQuiet();renderChannels()}
+  try{const id=currentProvider,scope=privateScope();const rows=await perfCachedApi('channels:'+id,'/api/channels/'+id,30000,{timeoutMs:12000,attempts:1});if(id!==currentProvider||scope!==privateScope()||currentView!=='live')return;channels=rows;liveChannelsProvider=id;liveChannelsScope=scope;await loadLiveEpgQuiet();if(id===currentProvider&&scope===privateScope()&&currentView==='live')renderChannels()}
   catch(e){content.innerHTML=errorCard(e)}
 }
 function mobile371Quality(c){
@@ -1035,22 +1069,45 @@ function liveBufferAhead(video){
 }
 function stopLiveReliability(){if(liveRecoveryTimer){clearInterval(liveRecoveryTimer);liveRecoveryTimer=null}}
 function installLiveReliability(video,hlsRef,restart){
-  stopLiveReliability();liveRecoveryAttempts=0;let lastTime=video.currentTime||0,lastProgress=Date.now();
-  video.addEventListener('pause',()=>{if(!video.ended&&video.dataset.internalPause!=='1')liveUserPaused=true});
-  video.addEventListener('play',()=>{liveUserPaused=false;liveRecoveryAttempts=0;lastProgress=Date.now()});
-  video.addEventListener('timeupdate',()=>{if(Math.abs((video.currentTime||0)-lastTime)>.15){lastTime=video.currentTime||0;lastProgress=Date.now();liveRecoveryAttempts=0}});
-  const recover=async(reason)=>{
-    if(!isCurrentPlaybackVideo(video)||liveUserPaused||document.hidden||liveRecoveryAttempts>=LIVE_MAX_RECOVERY_ATTEMPTS)return;
-    liveRecoveryAttempts++;liveStatus('Reconnecting live TV…','loading');
-    try{const hh=hlsRef?.();if(hh){if(reason==='media'){hh.recoverMediaError();}else{hh.startLoad(-1)}}await video.play();return}catch{}
-    if(isCurrentPlaybackVideo(video)&&liveRecoveryAttempts>=3)try{await restart()}catch{}
+  stopLiveReliability();liveRecoveryAttempts=0;liveUserPaused=false;
+  let lastTime=video.currentTime||0,lastProgress=Date.now(),lastRecovery=0,waitingSince=0,stallCount=0,started=false;
+  const current=()=>isCurrentPlaybackVideo(video);
+  const bufferStatus=()=>{
+    if(!current())return;const el=$('#liveBufferStatus');
+    if(el)el.textContent=video.readyState>=1?`${liveBufferAhead(video).toFixed(1)} s buffered${stallCount>=2&&hlsRef?.()?' · Stability mode':''}`:'';
   };
-  video.addEventListener('waiting',()=>{if(liveBufferAhead(video)<1.5)setTimeout(()=>{if(!liveUserPaused&&video.readyState<3)recover('waiting')},1800)});
-  video.addEventListener('stalled',()=>recover('stalled'));
+  const recover=async(reason)=>{
+    const now=Date.now();
+    if(!current()||liveUserPaused||document.hidden||video.ended||liveRecoveryAttempts>=LIVE_MAX_RECOVERY_ATTEMPTS||now-lastRecovery<4000)return;
+    lastRecovery=now;liveRecoveryAttempts++;liveStatus('Reconnecting live TV…','loading');
+    try{const hh=hlsRef?.();if(hh){if(reason==='media')hh.recoverMediaError();else hh.startLoad(-1)}else if(reason==='media'){liveStatus('Playback error — stop and retry or choose another channel','error');return}
+      if(current()&&!liveUserPaused)await video.play().catch(()=>{})
+    }catch{}
+  };
+  video.addEventListener('pause',()=>{if(current()&&!video.ended&&video.dataset.internalPause!=='1'){liveUserPaused=true;waitingSince=0;liveStatus('Paused')}});
+  video.addEventListener('play',()=>{if(current()){liveUserPaused=false;lastProgress=Date.now();liveStatus('Starting playback…','loading')}});
+  video.addEventListener('playing',()=>{if(current()){started=true;waitingSince=0;lastProgress=Date.now();liveStatus('Playing','ready');bufferStatus()}});
+  video.addEventListener('timeupdate',()=>{if(!current())return;if(Math.abs((video.currentTime||0)-lastTime)>.15){lastTime=video.currentTime||0;lastProgress=Date.now();waitingSince=0;liveRecoveryAttempts=0}bufferStatus()});
+  const wait=()=>{
+    if(!current()||liveUserPaused||video.ended)return;
+    if(!waitingSince){waitingSince=Date.now();if(started)stallCount++}
+    liveStatus(started?'Buffering…':'Starting playback…','loading');bufferStatus();
+    const hh=hlsRef?.();
+    // Fast initial tune; if a connection repeatedly stalls, keep a larger
+    // bounded live window. No pre-tuning other channels or caching media to disk.
+    if(stallCount>=2&&hh){hh.config.maxBufferLength=24;hh.config.maxMaxBufferLength=36;hh.config.liveSyncDurationCount=3;hh.config.liveMaxLatencyDurationCount=7;hh.config.maxLiveSyncPlaybackRate=1.1}
+  };
+  video.addEventListener('waiting',wait);video.addEventListener('stalled',wait);video.addEventListener('progress',bufferStatus);
   video.addEventListener('error',()=>recover('media'));
-  liveRecoveryTimer=setInterval(()=>{if(liveUserPaused||video.paused||video.ended)return;if(Date.now()-lastProgress>6500&&liveBufferAhead(video)<2.5)recover('watchdog')},2000);
+  liveRecoveryTimer=setInterval(()=>{
+    if(!current()||liveUserPaused||video.ended||document.hidden)return;
+    bufferStatus();
+    if((waitingSince&&Date.now()-waitingSince>4500||started&&Date.now()-lastProgress>6500)&&liveBufferAhead(video)<2.5&&video.readyState<3){
+      if(liveRecoveryAttempts>=LIVE_MAX_RECOVERY_ATTEMPTS){liveStatus('Stream unavailable — choose another channel or stop and retry','error');return}
+      recover('watchdog')
+    }
+  },1500);
 }
-
 
 async function playLive(channelKey,name,forceTranscode=false){
   // Tear down the previous player/session first. destroyPlayer() advances the
@@ -1064,12 +1121,12 @@ async function playLive(channelKey,name,forceTranscode=false){
   if(!wrap)return;
   const selected=channelByKey(channelKey)||{key:channelKey,name};liveCurrentChannel=selected;rememberLiveChannel(selected);
   wrap.innerHTML=`<div class="playerCard livePlayer premiumLivePlayer"><video id=video controls autoplay playsinline></video>${liveOverlay(selected)}
-    <div class="liveControls premiumLiveControls"><button id="liveStop" class="btn playbackStopButton" type="button" aria-label="Stop playback" title="Stop playback">■ Stop</button><button class=btn onclick="stepLiveChannel(-1)">← Previous</button><button class=btn onclick="stepLiveChannel(1)">Next →</button><button class="btn recordBtn" onclick='recordLiveNow(${JSON.stringify(channelKey)},${JSON.stringify(name)})'>● Record</button><button class=btn onclick="togglePlayerFit()">▣ Fit</button><button class=btn onclick="toggleLiveFullscreen()">⛶ Fullscreen</button></div>
-    <div class=liveStatusRow><div id=livePlaybackStatus class=livePlaybackStatus>Connecting to channel…</div><div class=nowPlaying>${esc(name)}</div></div></div>`;
+    <div class="liveControls premiumLiveControls"><button id="liveStop" class="btn playbackStopButton" type="button" aria-label="Stop playback" title="Stop playback">■ Stop</button><button class=btn onclick="stepLiveChannel(-1)">← Previous</button><button class=btn onclick="stepLiveChannel(1)">Next →</button><button id=liveChannelPickerButton class=btn type=button aria-haspopup=dialog aria-expanded=false onclick=openLiveChannelPicker()>Channels</button><button class="btn recordBtn" onclick='recordLiveNow(${JSON.stringify(channelKey)},${JSON.stringify(name)})'>● Record</button><button class=btn onclick="togglePlayerFit()">▣ Fit</button><button class=btn onclick="toggleLiveFullscreen()">⛶ Fullscreen</button></div>
+    <div class=liveStatusRow><div id=livePlaybackStatus class=livePlaybackStatus role=status>Connecting to channel…</div><small id=liveBufferStatus class=muted></small><div class=nowPlaying>${esc(name)}</div></div></div>`;
   const video=wrap.querySelector('#video');
   wrap.querySelector('#liveStop').onclick=stopCurrentPlayback;
   installStopMediaSession();
-  wrap.scrollIntoView({behavior:'smooth',block:'start'});
+  if(!document.fullscreenElement)wrap.scrollIntoView({behavior:'smooth',block:'start'});
   try{
     const info=await api('/api/live/start/'+encodeURIComponent(currentProvider)+'/'+encodeURIComponent(channelKey)+(forceTranscode?'?transcode=true':''),{method:'POST'});
     if(generation!==livePlaybackGeneration){releasePlaybackSession(info.sessionId);return}
@@ -1092,7 +1149,7 @@ async function playLive(channelKey,name,forceTranscode=false){
     if(window.Hls&&Hls.isSupported()){
       hls=new Hls({enableWorker:true,lowLatencyMode:true,liveSyncDurationCount:1,liveMaxLatencyDurationCount:3,maxLiveSyncPlaybackRate:1.25,backBufferLength:15,maxBufferLength:8,maxMaxBufferLength:16,startFragPrefetch:true});
       hls.loadSource(playbackUrl);hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED,()=>{if(isCurrentPlaybackVideo(video))video.play().catch(()=>{})});
+      hls.on(Hls.Events.MANIFEST_PARSED,()=>{if(isCurrentPlaybackVideo(video)&&!liveUserPaused)video.play().catch(()=>{})});
       installLiveReliability(video,()=>hls,()=>playLive(channelKey,name,forceTranscode));
       hls.on(Hls.Events.ERROR,async(_,d)=>{
         if(d.fatal&&isCurrentPlaybackVideo(video)){
@@ -1103,6 +1160,7 @@ async function playLive(channelKey,name,forceTranscode=false){
             await playLive(channelKey,name,true);
             return;
           }
+          liveStatus('Playback error — stop and retry or choose another channel','error');
           const np=wrap.querySelector('.nowPlaying');
           if(np)np.textContent=name+' · Playback error: '+(d.details||d.type||'HLS error');
         }
@@ -1110,7 +1168,7 @@ async function playLive(channelKey,name,forceTranscode=false){
     }else if(video.canPlayType('application/vnd.apple.mpegurl')){
       video.src=playbackUrl;installLiveReliability(video,()=>null,()=>playLive(channelKey,name,forceTranscode));await video.play().catch(()=>{});
     }else throw new Error('This browser does not support HLS playback.');
-    if(generation===livePlaybackGeneration)liveStatus('Playing','ready');
+    if(generation===livePlaybackGeneration&&video.paused)liveStatus('Starting playback…','loading');
   }catch(e){
     if(generation!==livePlaybackGeneration)return;
     liveStatus(friendlyError(e),'error');const np=wrap.querySelector('.nowPlaying');if(np)np.textContent=name;
@@ -2036,7 +2094,7 @@ function stopCurrentPlayback(){
   if(!isCurrentPlaybackVideo(video)||!card)return;
   const live=card.classList.contains('livePlayer'),wrap=card.parentElement;
   const channel=live?liveCurrentChannel:null;
-  if(document.fullscreenElement&&(card.contains(document.fullscreenElement)||document.fullscreenElement===card))
+  if(document.fullscreenElement&&(card.contains(document.fullscreenElement)||document.fullscreenElement===card||document.fullscreenElement===wrap))
     document.exitFullscreen?.().catch(()=>{});
   destroyPlayer();
   nextUnifiedEpisode=null;nextIptvEpisode=null;pendingResumeSeconds=0;
@@ -2073,9 +2131,10 @@ async function guide(){
   if(!await ensureProvider()){content.innerHTML=noProvider();return}
   await loadChannelPrefs();content.innerHTML='<div class=card>Loading EPG…</div>';
   try{
-    const start=guideStart(guideWindow),hours=guideWindow==='tomorrow'?24:guideWindow==='tonight'?10:7;
-    [channels,epg]=await Promise.all([perfCachedApi('channels:'+currentProvider,'/api/channels/'+currentProvider,30000,{timeoutMs:12000,attempts:1}),perfCachedApi('epg:'+currentProvider+':'+guideWindow,'/api/epg/'+currentProvider+'?hours='+hours+'&start='+encodeURIComponent(start.toISOString()),60000,{timeoutMs:12000,attempts:1})]);
-    renderGuide(start,hours);
+    const id=currentProvider,scope=privateScope(),windowName=guideWindow,start=guideStart(windowName),hours=windowName==='tomorrow'?24:windowName==='tonight'?10:7;
+    const [rows,programmes]=await Promise.all([perfCachedApi('channels:'+id,'/api/channels/'+id,30000,{timeoutMs:12000,attempts:1}),perfCachedApi('epg:'+id+':'+windowName,'/api/epg/'+id+'?hours='+hours+'&start='+encodeURIComponent(start.toISOString()),60000,{timeoutMs:12000,attempts:1})]);
+    if(currentView!=='guide'||id!==currentProvider||scope!==privateScope()||windowName!==guideWindow)return;
+    channels=rows;epg=programmes;liveChannelsProvider=id;liveChannelsScope=scope;renderGuide(start,hours);
   }catch(e){content.innerHTML=errorCard(e)}
 }
 function renderGuide(start,hours){
@@ -3028,6 +3087,7 @@ async function editProvider(id){
 }
 
 let personalSourceEditorProviderId=null;
+let personalEditorEpoch=0,personalItemEpoch=0;
 let cataloguePrefs={hiddenVodCategories:[],hiddenVodItems:[],hiddenSeriesCategories:[],hiddenSeriesItems:[]};
 
 async function openPersonalIptvEditor(id,prefetched=null){
@@ -3035,19 +3095,20 @@ async function openPersonalIptvEditor(id,prefetched=null){
     const p=prefetched||await api('/api/providers/'+encodeURIComponent(id)+'/edit');
     personalSourceEditorProviderId=id;currentProvider=id;
     content.innerHTML=`<div class=hero><span class=kicker>IPTV MANAGER 2.0</span><h2>Edit ${esc(p.name)}</h2><p class=muted>Change the connection and choose exactly which Live TV groups/channels, Movies and Series are visible.</p><div class=row><button class=btn onclick="sourcesView()">← My Sources</button></div></div>
-    <div class="sourceEditTabs iptvManagerTabs">
+    <div class="sourceEditTabs iptvManagerTabs" aria-label="Source settings">
       <button class="btn active" data-source-tab=overview onclick="showPersonalSourceTab('overview',this)">Dashboard</button>
       <button class=btn data-source-tab=connection onclick="showPersonalSourceTab('connection',this)">Connection</button>
       <button class=btn data-source-tab=live onclick="showPersonalSourceTab('live',this)">Live TV</button>
       ${p.type==='xtream'?`<button class=btn data-source-tab=vod onclick="showPersonalSourceTab('vod',this)">Movies</button><button class=btn data-source-tab=series onclick="showPersonalSourceTab('series',this)">Series</button><button class=btn data-source-tab=rules onclick="showPersonalSourceTab('rules',this)">Smart Filters</button>`:''}
     </div>
-    <section id=personalSourcePanel class=card></section>`;
-    window._personalProvider=p;showPersonalSourceTab('overview',document.querySelector('[data-source-tab=overview]'));
+    <section id=personalSourcePanel class="card sourceConfigPanel"></section>`;
+    window._personalProvider=p;await showPersonalSourceTab('overview',document.querySelector('[data-source-tab=overview]'));
   }catch(e){alert(friendlyError(e))}
 }
 
 async function showPersonalSourceTab(tab,button){
-  document.querySelectorAll('[data-source-tab]').forEach(x=>x.classList.toggle('active',x===button));
+  ++personalEditorEpoch;
+  document.querySelectorAll('[data-source-tab]').forEach(x=>{x.classList.toggle('active',x===button);x.setAttribute('aria-pressed',String(x===button))});
   const p=window._personalProvider,box=$('#personalSourcePanel');if(!p||!box)return;
   if(tab==='overview'){await renderIptvManagerOverview();return}
   if(tab==='rules'){renderIptvSmartFilters();return}
@@ -3068,45 +3129,81 @@ async function savePersonalIptvConnection(){
 }
 
 async function renderPersonalLiveVisibility(){
-  const box=$('#personalSourcePanel');box.innerHTML='<p class=muted>Loading Live TV groups and channels…</p>';
-  try{currentProvider=personalSourceEditorProviderId;await loadChannelPrefs();const all=await api('/api/channels/'+encodeURIComponent(currentProvider));const groups=[...new Set(all.map(c=>c.group).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+  const box=$('#personalSourcePanel'),epoch=++personalEditorEpoch,id=personalSourceEditorProviderId;box.innerHTML='<p class=muted>Loading Live TV groups and channels…</p>';
+  try{currentProvider=id;const [prefs,all]=await Promise.all([api('/api/channel-preferences/'+encodeURIComponent(id)),api('/api/channels/'+encodeURIComponent(id)+'?includeHidden=true')]);if(!box.isConnected||epoch!==personalEditorEpoch)return;channelPrefs={hiddenGroups:prefs.hiddenGroups||[],hiddenChannels:prefs.hiddenChannels||[],aliases:prefs.aliases||{}};const groups=[...new Set(all.map(c=>c.group).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
     const adultGroups=groups.filter(lmIsAdultGroup),adultChannels=all.filter(c=>lmIsAdultGroup(c.group));
-    box.innerHTML=`<div class=sectionHead><div><h3>Live TV visibility</h3><p class=muted>Checked items are visible in Live TV and Guide.</p></div><button class=btn onclick=resetPersonalLiveVisibility()>Show all</button></div><div class=obSelectionSummary id=personalLiveSummary></div><div class=iptvStats><b>${groups.length}</b> groups · <b>${all.length}</b> channels loaded · <b>${adultGroups.length}</b> Adult (18+) groups · <b>${adultChannels.length}</b> Adult channels</div><div class=iptvFilterToolbar><input id=personalGroupSearch placeholder="Search groups…" oninput=filterPersonalLiveGroups()><select id=personalGroupFilter onchange=filterPersonalLiveGroups()><option value=all>All groups</option><option value=adult>Adult (18+)</option><option value=active>Active only</option><option value=inactive>Inactive only</option></select><button class="btn danger" onclick=personalSetAdultGroups(true)>Enable Adult (18+)</button><button class=btn onclick=personalSetAdultGroups(false)>Disable Adult</button><button class=btn onclick=refreshPersonalLiveDiagnostics()>Reload Live TV</button></div><div id=personalAdultDiagnostic class=muted>${adultGroups.length?`Detected Adult groups: ${adultGroups.map(esc).join(', ')}`:'No Adult (18+) groups detected in the loaded channel catalogue.'}</div><div class=obPickerHead><div><h4>Groups</h4><small id=personalGroupMatchCount class=muted></small></div><div class=obBulkActions><button class=btn onclick=personalSetVisibleGroups(true)>Select matches</button><button class=btn onclick=personalSetVisibleGroups(false)>Uncheck matches</button><button class=btn onclick=personalClearGroupFilters()>Clear filter</button></div></div><div class=manageList id=personalGroupList>${groups.map(g=>`<label data-personal-group-row data-name="${escAttr(g.toLowerCase())}" data-adult="${lmIsAdultGroup(g)?'true':'false'}"><input data-personal-group value="${escAttr(g)}" type=checkbox ${channelPrefs.hiddenGroups.includes(g)?'':'checked'} onchange='setPersonalLiveGroup(${JSON.stringify(g)},!this.checked).then(()=>{personalLiveSummary();filterPersonalLiveGroups()})'> ${esc(g)} ${lmIsAdultGroup(g)?'<span class="adultGroupBadge">18+</span>':''}</label>`).join('')||'<span class=muted>No groups found.</span>'}</div><div class=obPickerHead><h4>Channels</h4><div class=obBulkActions><button class=btn onclick=personalSetAllChannels(true)>Select all</button><button class=btn onclick=personalSetAllChannels(false)>Uncheck all</button></div></div><input id=sourceLiveSearch placeholder="Search channels" oninput=filterPersonalLiveChannels(this.value)><div id=sourceLiveChannels class=manageList>${all.map(c=>personalLiveChannelRow(c)).join('')}</div>`;window._personalLiveChannels=all;personalLiveSummary();
-    filterPersonalLiveGroups();
-  }catch(e){box.innerHTML=errorCard(e)}
+    box.innerHTML=`<div class=sectionHead><div><h3>Live TV visibility</h3><p class=muted>Changes save immediately. Hiding a group also hides its channels; individual choices are preserved.</p></div><button class=btn onclick=resetPersonalLiveVisibility()>Show all</button></div><div class=obSelectionSummary id=personalLiveSummary aria-live=polite></div><div class=sourceSaveStatus role=status></div><div class=sourceLiveGrid><section class=sourceConfigSection><div class=iptvStats><b>${groups.length}</b> groups · <b>${all.length}</b> channels loaded · <b>${adultGroups.length}</b> Adult (18+) groups · <b>${adultChannels.length}</b> Adult channels</div><div class=iptvFilterToolbar><input id=personalGroupSearch aria-label="Search groups" placeholder="Search groups…" oninput=filterPersonalLiveGroups()><select id=personalGroupFilter aria-label="Group visibility filter" onchange=filterPersonalLiveGroups()><option value=all>All groups</option><option value=adult>Adult (18+)</option><option value=active>Active only</option><option value=inactive>Inactive only</option></select><button class="btn danger" onclick=personalSetAdultGroups(true)>Enable Adult (18+)</button><button class=btn onclick=personalSetAdultGroups(false)>Disable Adult</button><button class=btn onclick=refreshPersonalLiveDiagnostics()>Reload Live TV</button></div><div id=personalAdultDiagnostic class=muted>${adultGroups.length?`Detected Adult groups: ${adultGroups.map(esc).join(', ')}`:'No Adult (18+) groups detected in the loaded channel catalogue.'}</div><div class=obPickerHead><div><h4>Groups</h4><small id=personalGroupMatchCount class=muted></small></div><div class=obBulkActions><button class=btn onclick=personalSetVisibleGroups(true)>Select matches</button><button class=btn onclick=personalSetVisibleGroups(false)>Uncheck matches</button><button class=btn onclick=personalClearGroupFilters()>Clear filter</button></div></div><div class=manageList id=personalGroupList>${groups.map(g=>`<label data-personal-group-row data-name="${escAttr(g.toLowerCase())}" data-adult="${lmIsAdultGroup(g)?'true':'false'}"><input data-personal-group value="${escAttr(g)}" type=checkbox ${channelPrefs.hiddenGroups.includes(g)?'':'checked'} onchange='personalLiveChanged(this,"group")'> ${esc(g)} ${lmIsAdultGroup(g)?'<span class="adultGroupBadge">18+</span>':''}</label>`).join('')||'<span class=muted>No groups found.</span>'}</div></section><section class=sourceConfigSection><div class=obPickerHead><div><h4>Channels</h4><small id=personalChannelMatchCount class=muted></small></div><div class=obBulkActions><button class=btn onclick=personalSetAllChannels(true)>Show matches</button><button class=btn onclick=personalSetAllChannels(false)>Hide matches</button></div></div><div class=iptvFilterToolbar><input id=sourceLiveSearch aria-label="Search channels" placeholder="Search channels" oninput=filterPersonalLiveChannels()><select id=personalChannelGroup aria-label="Channel group" onchange=filterPersonalLiveChannels()><option value="">All groups</option>${groups.map(g=>`<option value="${escAttr(g)}">${esc(g)}</option>`).join('')}</select><select id=personalChannelFilter aria-label="Channel visibility" onchange=filterPersonalLiveChannels()><option value=all>All channels</option><option value=active>Visible</option><option value=inactive>Hidden</option></select></div><div id=sourceLiveChannels class=manageList>${all.map(c=>personalLiveChannelRow(c)).join('')}</div></section></div>`;window._personalLiveChannels=all;personalLiveSummary();
+    filterPersonalLiveGroups();filterPersonalLiveChannels();
+  }catch(e){if(box.isConnected&&epoch===personalEditorEpoch)box.innerHTML=errorCard(e)}
 }
-function personalLiveChannelRow(c){return `<div class=manageChannel data-source-search="${escAttr((c.name+' '+(c.group||'')).toLowerCase())}"><label><input data-personal-channel value="${escAttr(c.key)}" type=checkbox ${channelPrefs.hiddenChannels.includes(c.key)?'':'checked'} onchange='setPersonalLiveChannel(${JSON.stringify(c.key)},!this.checked).then(personalLiveSummary)'> Visible</label><span><b>${esc(c.name)}</b><small>${esc(c.group||'')}</small></span></div>`}
-function filterPersonalLiveChannels(q){q=(q||'').toLowerCase();document.querySelectorAll('#sourceLiveChannels [data-source-search]').forEach(x=>x.style.display=x.dataset.sourceSearch.includes(q)?'':'none')}
+function personalLiveChannelRow(c){return `<label class=manageChannel data-source-search="${escAttr((channelName(c)+' '+(c.group||'')).toLowerCase())}" data-channel-group="${escAttr(c.group||'')}"><input data-personal-channel value="${escAttr(c.key)}" type=checkbox ${channelPrefs.hiddenChannels.includes(c.key)?'':'checked'} onchange='personalLiveChanged(this,"channel")'><span><b>${esc(channelName(c))}</b><small>${esc(c.group||'Ungrouped')}</small><small class=channelVisibilityBadge></small></span></label>`}
+function filterPersonalLiveChannels(){
+  const q=($('#sourceLiveSearch')?.value||'').trim().toLowerCase(),group=$('#personalChannelGroup')?.value||'',mode=$('#personalChannelFilter')?.value||'all';
+  const hiddenGroups=new Set([...document.querySelectorAll('[data-personal-group]')].filter(x=>!x.checked).map(x=>x.value));
+  let shown=0,total=0;
+  document.querySelectorAll('#sourceLiveChannels [data-source-search]').forEach(row=>{
+    total++;const checked=row.querySelector('input').checked,groupHidden=hiddenGroups.has(row.dataset.channelGroup),visible=checked&&!groupHidden;
+    row.querySelector('.channelVisibilityBadge').textContent=groupHidden?'Group hidden':visible?'Visible':'Hidden';
+    row.hidden=!row.dataset.sourceSearch.includes(q)||(group&&row.dataset.channelGroup!==group)||(mode==='active'&&!visible)||(mode==='inactive'&&visible);if(!row.hidden)shown++;
+  });
+  const count=$('#personalChannelMatchCount');if(count)count.textContent=`${shown} of ${total} channels shown`;
+}
 function filterPersonalLiveGroups(){const q=($('#personalGroupSearch')?.value||'').trim().toLowerCase(),mode=$('#personalGroupFilter')?.value||'all';let shown=0,total=0;document.querySelectorAll('[data-personal-group-row]').forEach(row=>{total++;const cb=row.querySelector('[data-personal-group]'),adult=row.dataset.adult==='true',match=(!q||(row.dataset.name||'').includes(q))&&(mode==='all'||(mode==='adult'&&adult)||(mode==='active'&&cb?.checked)||(mode==='inactive'&&!cb?.checked));row.hidden=!match;row.style.display=match?'':'none';if(match)shown++});const count=$('#personalGroupMatchCount');if(count)count.textContent=`${shown} of ${total} groups shown`}
 function personalClearGroupFilters(){const q=$('#personalGroupSearch'),f=$('#personalGroupFilter');if(q)q.value='';if(f)f.value='all';filterPersonalLiveGroups()}
-async function personalSetVisibleGroups(checked){const rows=[...document.querySelectorAll('[data-personal-group-row]')].filter(x=>!x.hidden&&x.style.display!=='none'),boxes=rows.map(x=>x.querySelector('[data-personal-group]')).filter(Boolean);if(!boxes.length)return;if(!confirm(`${checked?'Select':'Uncheck'} ${boxes.length} matching group(s)?`))return;boxes.forEach(x=>x.checked=checked);await personalBulkSave();filterPersonalLiveGroups()}
+async function personalSetVisibleGroups(checked){const boxes=[...document.querySelectorAll('[data-personal-group-row]:not([hidden]) [data-personal-group]')];await personalSaveLiveMatches('group',boxes,checked)}
 async function personalSetAdultGroups(active){if(active&&!confirm('Enable all detected Adult (18+) groups for this IPTV provider?'))return;try{const r=await jpost('/api/providers/'+encodeURIComponent(personalSourceEditorProviderId)+'/adult-groups',{active});alert(`${r.groups||0} Adult (18+) group(s) ${active?'enabled':'disabled'}.`);await renderPersonalLiveVisibility()}catch(e){alert(friendlyError(e))}}
 async function refreshPersonalLiveDiagnostics(){const el=$('#personalAdultDiagnostic');if(el)el.textContent='Reloading provider Live TV catalogue…';try{await api('/api/providers/'+encodeURIComponent(personalSourceEditorProviderId)+'/refresh-live-preview',{method:'POST',timeoutMs:60000,attempts:1});await renderPersonalLiveVisibility()}catch(e){if(el)el.textContent='Reload failed: '+friendlyError(e)}}
 async function setPersonalLiveGroup(group,hidden){await jpost('/api/channel-preferences/'+encodeURIComponent(personalSourceEditorProviderId)+'/group',{group,hidden});await loadChannelPrefs()}
 async function setPersonalLiveChannel(key,hidden){await jpost('/api/channel-preferences/'+encodeURIComponent(personalSourceEditorProviderId)+'/channel',{channelKey:key,hidden,alias:channelPrefs.aliases?.[key]??null});await loadChannelPrefs()}
-async function resetPersonalLiveVisibility(){if(!confirm('Show all Live TV groups and channels again?'))return;await api('/api/channel-preferences/'+encodeURIComponent(personalSourceEditorProviderId)+'/reset',{method:'POST'});await renderPersonalLiveVisibility()}
-function personalLiveSummary(){const gs=[...document.querySelectorAll('[data-personal-group]')],cs=[...document.querySelectorAll('[data-personal-channel]')],text=`${gs.filter(x=>x.checked).length} of ${gs.length} groups · ${cs.filter(x=>x.checked).length} of ${cs.length} channels visible`;if($('#personalLiveSummary'))$('#personalLiveSummary').textContent=text}
-async function personalBulkSave(){const gs=[...document.querySelectorAll('[data-personal-group]')],cs=[...document.querySelectorAll('[data-personal-channel]')];await jpost('/api/channel-preferences/'+encodeURIComponent(personalSourceEditorProviderId)+'/bulk',{hiddenGroups:gs.filter(x=>!x.checked).map(x=>x.value),hiddenChannels:cs.filter(x=>!x.checked).map(x=>x.value)});await loadChannelPrefs();personalLiveSummary()}
+async function resetPersonalLiveVisibility(){if(!confirm('Show all Live TV groups and channels again, including hidden Adult (18+) groups?'))return;try{await jpost('/api/channel-preferences/'+encodeURIComponent(personalSourceEditorProviderId)+'/bulk',{hiddenGroups:[],hiddenChannels:[]});await renderPersonalLiveVisibility()}catch(e){alert(friendlyError(e))}}
+function personalLiveSummary(){
+  const gs=[...document.querySelectorAll('[data-personal-group]')],cs=[...document.querySelectorAll('[data-personal-channel]')],hidden=new Set(gs.filter(x=>!x.checked).map(x=>x.value)),visible=cs.filter(x=>x.checked&&!hidden.has(x.closest('[data-channel-group]')?.dataset.channelGroup)).length;
+  if($('#personalLiveSummary'))$('#personalLiveSummary').textContent=`${gs.filter(x=>x.checked).length} of ${gs.length} groups visible · ${visible} of ${cs.length} channels visible`;
+}
+async function personalBulkSave(){const gs=[...document.querySelectorAll('[data-personal-group]')],cs=[...document.querySelectorAll('[data-personal-channel]')];await jpost('/api/channel-preferences/'+encodeURIComponent(personalSourceEditorProviderId)+'/bulk',{groupScope:gs.map(x=>x.value),channelScope:cs.map(x=>x.value),hiddenGroups:gs.filter(x=>!x.checked).map(x=>x.value),hiddenChannels:cs.filter(x=>!x.checked).map(x=>x.value)});await loadChannelPrefs();personalLiveSummary()}
 async function personalSetAllGroups(checked){document.querySelectorAll('[data-personal-group]').forEach(x=>x.checked=checked);await personalBulkSave()}
-async function personalSetAllChannels(checked){document.querySelectorAll('[data-personal-channel]').forEach(x=>x.checked=checked);await personalBulkSave()}
-
+async function personalSetAllChannels(checked){
+  await personalSaveLiveMatches('channel',[...document.querySelectorAll('#sourceLiveChannels [data-source-search]:not([hidden]) [data-personal-channel]')],checked)
+}
+async function sourceSaveChanges(path,body,boxes,previous,refresh){
+  const panel=$('#personalSourcePanel'),epoch=personalEditorEpoch,status=panel?.querySelector('.sourceSaveStatus'),disabled=[...document.querySelectorAll('#personalSourcePanel button,#personalSourcePanel input,#personalSourcePanel select,[data-source-tab]')].filter(x=>!x.disabled),focus=document.activeElement;
+  disabled.forEach(x=>x.disabled=true);if(status)status.textContent='Saving…';
+  let ok=false;
+  try{const saved=await jpost(path,body);ok=true;if(panel.isConnected&&epoch===personalEditorEpoch&&saved){if(path.includes('/channel-preferences/'))channelPrefs={hiddenGroups:saved.hiddenGroups||[],hiddenChannels:saved.hiddenChannels||[],aliases:saved.aliases||{}};else cataloguePrefs={hiddenVodCategories:[],hiddenVodItems:[],hiddenSeriesCategories:[],hiddenSeriesItems:[],...saved}}}
+  catch(e){boxes.forEach((box,i)=>box.checked=previous[i]);if(status)status.textContent='Not saved: '+friendlyError(e)}
+  finally{disabled.forEach(x=>x.disabled=false)}
+  if(panel.isConnected&&epoch===personalEditorEpoch){if(ok&&status)status.textContent='Saved';refresh?.();if(focus?.isConnected&&!focus.hidden&&focus.offsetParent!==null)focus.focus({preventScroll:true})}
+  return ok;
+}
+async function personalSaveLiveMatches(scope,boxes,checked){
+  if(!boxes.length)return;
+  if(!confirm(`${checked?'Show':'Hide'} ${boxes.length} matching ${scope==='group'?'group(s)':'channel(s)'}?`))return;
+  const previous=boxes.map(x=>x.checked);boxes.forEach(x=>x.checked=checked);
+  await personalWriteLive(scope,boxes,previous)
+}
+async function personalLiveChanged(box,scope){await personalWriteLive(scope,[box],[!box.checked])}
+async function personalWriteLive(scope,boxes,previous){
+  const body=scope==='group'?{groupScope:boxes.map(x=>x.value),hiddenGroups:boxes.filter(x=>!x.checked).map(x=>x.value)}:{channelScope:boxes.map(x=>x.value),hiddenChannels:boxes.filter(x=>!x.checked).map(x=>x.value)};
+  await sourceSaveChanges('/api/channel-preferences/'+encodeURIComponent(personalSourceEditorProviderId)+'/bulk',body,boxes,previous,()=>{personalLiveSummary();filterPersonalLiveGroups();filterPersonalLiveChannels()});
+}
 async function loadCataloguePrefs(){
   try{cataloguePrefs=await api('/api/catalogue-preferences/'+encodeURIComponent(personalSourceEditorProviderId))}catch{cataloguePrefs={}}
   cataloguePrefs.hiddenVodCategories=cataloguePrefs.hiddenVodCategories||[];cataloguePrefs.hiddenVodItems=cataloguePrefs.hiddenVodItems||[];cataloguePrefs.hiddenSeriesCategories=cataloguePrefs.hiddenSeriesCategories||[];cataloguePrefs.hiddenSeriesItems=cataloguePrefs.hiddenSeriesItems||[];
 }
 async function renderPersonalCatalogueVisibility(kind){
-  const box=$('#personalSourcePanel'),label=kind==='vod'?'Movies':'Series';
+  const box=$('#personalSourcePanel'),label=kind==='vod'?'Movies':'Series',id=personalSourceEditorProviderId,epoch=++personalEditorEpoch;
   box.innerHTML=`<p class=muted>Loading ${label.toLowerCase()} groups…</p>`;
   try{
-    await loadCataloguePrefs();
-    const cats=await api(`/api/${kind}/${encodeURIComponent(personalSourceEditorProviderId)}/categories?includeHidden=true`,{timeoutMs:30000});
+    const [prefs,cats]=await Promise.all([api('/api/catalogue-preferences/'+encodeURIComponent(id)),api(`/api/${kind}/${encodeURIComponent(id)}/categories?includeHidden=true`,{timeoutMs:30000})]);
+    if(!box.isConnected||epoch!==personalEditorEpoch)return;
+    cataloguePrefs={hiddenVodCategories:[],hiddenVodItems:[],hiddenSeriesCategories:[],hiddenSeriesItems:[],...prefs};
     const hidden=kind==='vod'?cataloguePrefs.hiddenVodCategories:cataloguePrefs.hiddenSeriesCategories;
     window._iptvCatalogueCategories=cats;
     window._iptvCatalogueKind=kind;
     box.innerHTML=`<div class=iptvManagerHead><div><span class=kicker>UNIFIED IPTV FILTER</span><h3>${label} visibility</h3><p class=muted>Exactly like Live TV: checked = visible. Uncheck groups or individual titles you do not want to see.</p></div><div class=iptvManagerHeadActions><button class=btn onclick="iptvExportFilters()">Export</button><button class=btn onclick="iptvImportFilters()">Import</button><button class=btn onclick="resetPersonalCatalogueVisibility('${kind}')">Show all</button></div></div>
-      <div class=iptvStats id=iptvCatalogueStats></div>
+      <div class=iptvStats id=iptvCatalogueStats></div><div class=sourceSaveStatus role=status></div>
       <div class=iptvFilterToolbar>
-        <input id=iptvCategorySearch placeholder="Search ${label.toLowerCase()} groups…" oninput="iptvFilterCategories(this.value)">
+        <input id=iptvCategorySearch aria-label="Search categories" placeholder="Search ${label.toLowerCase()} groups…" oninput="iptvFilterCategories(this.value)">
         <label class=checkline><input id=iptvShowHidden type=checkbox onchange="iptvFilterCategories($('#iptvCategorySearch').value)"> Hidden only</label>
         <button class=btn onclick="iptvSetAllCategories('${kind}',true)">Select all</button>
         <button class=btn onclick="iptvSetAllCategories('${kind}',false)">Uncheck all</button>
@@ -3116,11 +3213,11 @@ async function renderPersonalCatalogueVisibility(kind){
       <div class="manageList iptvCategoryList" id=iptvCategoryList>${cats.map(c=>iptvCategoryRow(kind,c,!hidden.includes(String(c.id)))).join('')||'<span class=muted>No categories found.</span>'}</div>
       <div class=iptvItemManager>
         <div class=sectionHead><div><h4>${label}</h4><p class=muted>Choose a group, then fine-tune individual titles.</p></div></div>
-        <div class=iptvFilterToolbar><select id=sourceCatalogueCategory onchange="loadPersonalCatalogueItems('${kind}',this.value)"><option value="">Choose group/category…</option>${cats.map(c=>`<option value="${escAttr(c.id)}">${esc(c.name)}</option>`).join('')}</select></div>
+        <div class=iptvFilterToolbar><select id=sourceCatalogueCategory aria-label="Choose title category" onchange="loadPersonalCatalogueItems('${kind}',this.value)"><option value="">Choose group/category…</option>${cats.map(c=>`<option value="${escAttr(c.id)}">${esc(c.name)}</option>`).join('')}</select></div>
         <div id=sourceCatalogueItems class=manageList><span class=muted>Choose a group to manage individual titles.</span></div>
       </div>`;
     iptvCatalogueSummary(kind);
-  }catch(e){box.innerHTML=errorCard(e)}
+  }catch(e){if(box.isConnected&&epoch===personalEditorEpoch)box.innerHTML=errorCard(e)}
 }
 function iptvCategoryRow(kind,c,visible){
   const id=String(c.id),name=c.name||c.categoryName||id;
@@ -3134,47 +3231,57 @@ function iptvCatalogueSummary(kind){
   const rows=[...document.querySelectorAll('[data-iptv-category-check]')],visible=rows.filter(x=>x.checked).length;
   const el=$('#iptvCatalogueStats');if(el)el.innerHTML=`<div><b>${rows.length}</b><small>groups</small></div><div><b>${visible}</b><small>visible</small></div><div><b>${rows.length-visible}</b><small>hidden</small></div><div><b>${kind==='vod'?'Movies':'Series'}</b><small>filter scope</small></div>`;
 }
-async function iptvCatalogueCategoryChanged(kind,cb){
-  cb.closest('[data-iptv-category]').dataset.visible=cb.checked?'1':'0';
-  cb.closest('[data-iptv-category]').querySelector('small').textContent=cb.checked?'Visible':'Hidden';
-  await iptvSaveCategorySelection(kind);iptvCatalogueSummary(kind);
-}
-async function iptvSaveCategorySelection(kind){
-  const hidden=[...document.querySelectorAll('[data-iptv-category-check]')].filter(x=>!x.checked).map(x=>x.value);
-  await jpost('/api/catalogue-preferences/'+encodeURIComponent(personalSourceEditorProviderId)+'/bulk',{kind,hiddenCategories:hidden});
-  await loadCataloguePrefs();
+async function iptvCatalogueCategoryChanged(kind,cb){await iptvSaveCategorySelection(kind,[cb],[!cb.checked])}
+async function iptvSaveCategorySelection(kind,boxes,previous){
+  const body={kind,categoryScope:boxes.map(x=>x.value),hiddenCategories:boxes.filter(x=>!x.checked).map(x=>x.value)};
+  await sourceSaveChanges('/api/catalogue-preferences/'+encodeURIComponent(personalSourceEditorProviderId)+'/bulk',body,boxes,previous,()=>{
+    document.querySelectorAll('[data-iptv-category]').forEach(row=>{const cb=row.querySelector('input');row.dataset.visible=cb.checked?'1':'0';row.querySelector('small').textContent=cb.checked?'Visible':'Hidden'});
+    iptvCatalogueSummary(kind);iptvFilterCategories($('#iptvCategorySearch')?.value);iptvItemSummary()
+  })
 }
 async function iptvSetAllCategories(kind,checked){
-  document.querySelectorAll('[data-iptv-category-check]').forEach(x=>x.checked=checked);
-  await iptvSaveCategorySelection(kind);await renderPersonalCatalogueVisibility(kind);
+  await iptvBulkSelection(kind,checked,[...document.querySelectorAll('[data-iptv-category-check]')],iptvSaveCategorySelection,'categories')
 }
 async function iptvSelectCategoryMatches(kind,checked){
-  document.querySelectorAll('[data-iptv-category]:not([hidden]) [data-iptv-category-check]').forEach(x=>x.checked=checked);
-  await iptvSaveCategorySelection(kind);await renderPersonalCatalogueVisibility(kind);
+  await iptvBulkSelection(kind,checked,[...document.querySelectorAll('[data-iptv-category]:not([hidden]) [data-iptv-category-check]')],iptvSaveCategorySelection,'matching categories')
 }
 async function loadPersonalCatalogueItems(kind,categoryId){
-  const box=$('#sourceCatalogueItems');if(!box)return;if(!categoryId){box.innerHTML='<span class=muted>Choose a group to manage individual titles.</span>';return}
+  const box=$('#sourceCatalogueItems'),epoch=++personalItemEpoch,tabEpoch=personalEditorEpoch,id=personalSourceEditorProviderId;if(!box)return;if(!categoryId){box.innerHTML='<span class=muted>Choose a group to manage individual titles.</span>';return}
   box.innerHTML='<span class=muted>Loading…</span>';
   try{
-    await loadCataloguePrefs();
-    const rows=await api(`/api/${kind}/${encodeURIComponent(personalSourceEditorProviderId)}/items?categoryId=${encodeURIComponent(categoryId)}&includeHidden=true`,{timeoutMs:120000,attempts:1});
+    const [prefs,rows]=await Promise.all([api('/api/catalogue-preferences/'+encodeURIComponent(id)),api(`/api/${kind}/${encodeURIComponent(id)}/items?categoryId=${encodeURIComponent(categoryId)}&includeHidden=true`,{timeoutMs:120000,attempts:1})]);
+    if(!box.isConnected||epoch!==personalItemEpoch||tabEpoch!==personalEditorEpoch)return;
+    cataloguePrefs={hiddenVodCategories:[],hiddenVodItems:[],hiddenSeriesCategories:[],hiddenSeriesItems:[],...prefs};
     const hidden=kind==='vod'?cataloguePrefs.hiddenVodItems:cataloguePrefs.hiddenSeriesItems;
     window._iptvCatalogueItems=rows;
-    box.innerHTML=`<div class=iptvFilterToolbar><input id=sourceCatalogueSearch placeholder="Search titles…" oninput=filterPersonalCatalogueItems(this.value)><label class=checkline><input id=iptvItemsHiddenOnly type=checkbox onchange="filterPersonalCatalogueItems($('#sourceCatalogueSearch').value)"> Hidden only</label><button class=btn onclick="iptvSetVisibleItems('${kind}',true)">Select all</button><button class=btn onclick="iptvSetVisibleItems('${kind}',false)">Uncheck all</button><button class=btn onclick="iptvSetMatchedItems('${kind}',true)">Select matches</button><button class=btn onclick="iptvSetMatchedItems('${kind}',false)">Uncheck matches</button></div><div class=iptvItemStats id=iptvItemStats></div>`+
-      rows.map(x=>{const id=String(x.id),visible=!hidden.includes(id),name=x.name||x.title||id;return `<label class=manageChannel data-iptv-item data-source-search="${escAttr((name+' '+(x.year||'')).toLowerCase())}"><input data-iptv-item-check value="${escAttr(id)}" type=checkbox ${visible?'checked':''} onchange="iptvItemChanged('${kind}',this)"> <span><b>${esc(name)}</b><small>${esc(x.year||'')} · ${visible?'Visible':'Hidden'}</small></span></label>`}).join('')||'<span class=muted>No titles found.</span>';
+    box.innerHTML=`<div class=iptvFilterToolbar><input id=sourceCatalogueSearch aria-label="Search titles" placeholder="Search titles…" oninput=filterPersonalCatalogueItems(this.value)><label class=checkline><input id=iptvItemsHiddenOnly type=checkbox onchange="filterPersonalCatalogueItems($('#sourceCatalogueSearch').value)"> Hidden only</label><button class=btn onclick="iptvSetVisibleItems('${kind}',true)">Show this category</button><button class=btn onclick="iptvSetVisibleItems('${kind}',false)">Hide this category’s titles</button><button class=btn onclick="iptvSetMatchedItems('${kind}',true)">Select matches</button><button class=btn onclick="iptvSetMatchedItems('${kind}',false)">Uncheck matches</button></div><div class=iptvItemStats id=iptvItemStats aria-live=polite></div><div class=sourceTitleRows>`+
+      rows.map(x=>{const id=String(x.id),visible=!hidden.includes(id),name=x.name||x.title||id;return `<label class=manageChannel data-iptv-item data-source-search="${escAttr((name+' '+(x.year||'')).toLowerCase())}"><input data-iptv-item-check value="${escAttr(id)}" type=checkbox ${visible?'checked':''} onchange="iptvItemChanged('${kind}',this)"> <span><b>${esc(name)}</b><small>${esc(x.year||'')} · ${visible?'Visible':'Hidden'}</small></span></label>`}).join('')+'</div>';
     iptvItemSummary();
-  }catch(e){box.innerHTML=errorCard(e)}
+  }catch(e){if(box.isConnected&&epoch===personalItemEpoch&&tabEpoch===personalEditorEpoch)box.innerHTML=errorCard(e)}
 }
 function filterPersonalCatalogueItems(q){q=(q||'').toLowerCase();const hiddenOnly=$('#iptvItemsHiddenOnly')?.checked;document.querySelectorAll('#sourceCatalogueItems [data-iptv-item]').forEach(x=>{const cb=x.querySelector('[data-iptv-item-check]');x.hidden=(!x.dataset.sourceSearch.includes(q))||(hiddenOnly&&cb.checked)})}
-function iptvItemSummary(){const x=[...document.querySelectorAll('[data-iptv-item-check]')],v=x.filter(i=>i.checked).length;if($('#iptvItemStats'))$('#iptvItemStats').textContent=`${v} of ${x.length} titles visible · ${x.length-v} hidden`}
-async function iptvItemChanged(kind,cb){await setCatalogueItem(kind,cb.value,!cb.checked);cb.closest('[data-iptv-item]').querySelector('small').textContent=(cb.closest('[data-iptv-item]').querySelector('small').textContent.split(' · ')[0]||'')+' · '+(cb.checked?'Visible':'Hidden');iptvItemSummary()}
-async function iptvSaveItemSelection(kind){
-  const hidden=[...document.querySelectorAll('[data-iptv-item-check]')].filter(x=>!x.checked).map(x=>x.value);
-  await jpost('/api/catalogue-preferences/'+encodeURIComponent(personalSourceEditorProviderId)+'/bulk',{kind,hiddenItems:hidden,replaceItems:true});
-  await loadCataloguePrefs();
+function iptvItemSummary(){
+  const x=[...document.querySelectorAll('[data-iptv-item-check]')],v=x.filter(i=>i.checked).length,cat=$('#sourceCatalogueCategory')?.value,category=[...document.querySelectorAll('[data-iptv-category-check]')].find(i=>i.value===cat);
+  if($('#iptvItemStats'))$('#iptvItemStats').textContent=`${v} of ${x.length} titles selected · ${x.length-v} hidden${category&&!category.checked?' · Category hidden (titles will remain hidden)':''}`;
 }
-async function iptvSetVisibleItems(kind,checked){document.querySelectorAll('[data-iptv-item-check]').forEach(x=>x.checked=checked);await iptvSaveItemSelection(kind);await loadPersonalCatalogueItems(kind,$('#sourceCatalogueCategory').value)}
-async function iptvSetMatchedItems(kind,checked){document.querySelectorAll('[data-iptv-item]:not([hidden]) [data-iptv-item-check]').forEach(x=>x.checked=checked);await iptvSaveItemSelection(kind);await loadPersonalCatalogueItems(kind,$('#sourceCatalogueCategory').value)}
+async function iptvItemChanged(kind,cb){await iptvSaveItemSelection(kind,[cb],[!cb.checked])}
+async function iptvSaveItemSelection(kind,boxes,previous){
+  const body={kind,itemScope:boxes.map(x=>x.value),hiddenItems:boxes.filter(x=>!x.checked).map(x=>x.value)};
+  await sourceSaveChanges('/api/catalogue-preferences/'+encodeURIComponent(personalSourceEditorProviderId)+'/bulk',body,boxes,previous,()=>{
+    document.querySelectorAll('[data-iptv-item]').forEach(row=>{const cb=row.querySelector('input'),label=row.querySelector('small');label.textContent=(label.textContent.split(' · ')[0]||'')+' · '+(cb.checked?'Visible':'Hidden')});
+    iptvItemSummary();filterPersonalCatalogueItems($('#sourceCatalogueSearch')?.value)
+  })
+}
+async function iptvSetVisibleItems(kind,checked){
+  await iptvBulkSelection(kind,checked,[...document.querySelectorAll('[data-iptv-item-check]')],iptvSaveItemSelection,'titles in this category')
+}
+async function iptvSetMatchedItems(kind,checked){
+  await iptvBulkSelection(kind,checked,[...document.querySelectorAll('[data-iptv-item]:not([hidden]) [data-iptv-item-check]')],iptvSaveItemSelection,'matching titles')
+}
+async function iptvBulkSelection(kind,checked,boxes,save,label){
+  if(!boxes.length||!confirm(`${checked?'Show':'Hide'} ${boxes.length} ${label}?`))return;
+  const previous=boxes.map(x=>x.checked);boxes.forEach(x=>x.checked=checked);await save(kind,boxes,previous)
+}
 async function setCatalogueCategory(kind,categoryId,hidden){await jpost('/api/catalogue-preferences/'+encodeURIComponent(personalSourceEditorProviderId)+'/category',{kind,categoryId,hidden});await loadCataloguePrefs()}
 async function setCatalogueItem(kind,itemId,hidden){await jpost('/api/catalogue-preferences/'+encodeURIComponent(personalSourceEditorProviderId)+'/item',{kind,itemId,hidden});await loadCataloguePrefs()}
 async function resetPersonalCatalogueVisibility(kind){if(!confirm(`Show all ${kind==='vod'?'movies':'series'} again?`))return;await jpost('/api/catalogue-preferences/'+encodeURIComponent(personalSourceEditorProviderId)+'/reset',{kind});await renderPersonalCatalogueVisibility(kind)}
@@ -3213,23 +3320,24 @@ async function iptvApplyRules(){
   }catch(e){alert(friendlyError(e))}
 }
 async function renderIptvManagerOverview(){
-  const box=$('#personalSourcePanel'),p=window._personalProvider;box.innerHTML='<p class=muted>Loading IPTV Manager…</p>';
+  const box=$('#personalSourcePanel'),p=window._personalProvider,id=personalSourceEditorProviderId,epoch=++personalEditorEpoch;box.innerHTML='<p class=muted>Loading IPTV Manager…</p>';
   try{
-    currentProvider=personalSourceEditorProviderId;await loadChannelPrefs();await loadCataloguePrefs();
-    const [live,syncDiag]=await Promise.all([api('/api/channels/'+encodeURIComponent(currentProvider)),api('/api/providers/'+encodeURIComponent(currentProvider)+'/sync-diagnostics').catch(()=>null)]);
-    let vod=[],series=[];if(p?.type==='xtream'){vod=await api(`/api/vod/${encodeURIComponent(currentProvider)}/categories?includeHidden=true`);series=await api(`/api/series/${encodeURIComponent(currentProvider)}/categories?includeHidden=true`)}
+    currentProvider=id;const [live,syncDiag,cp,mp]=await Promise.all([api('/api/channels/'+encodeURIComponent(id)),api('/api/providers/'+encodeURIComponent(id)+'/sync-diagnostics').catch(()=>null),api('/api/channel-preferences/'+encodeURIComponent(id)),api('/api/catalogue-preferences/'+encodeURIComponent(id))]);
+    let vod=[],series=[];if(p?.type==='xtream'){[vod,series]=await Promise.all([api(`/api/vod/${encodeURIComponent(id)}/categories?includeHidden=true`),api(`/api/series/${encodeURIComponent(id)}/categories?includeHidden=true`)])}
+    if(!box.isConnected||epoch!==personalEditorEpoch)return;
+    channelPrefs={hiddenGroups:cp.hiddenGroups||[],hiddenChannels:cp.hiddenChannels||[],aliases:cp.aliases||{}};cataloguePrefs={hiddenVodCategories:[],hiddenVodItems:[],hiddenSeriesCategories:[],hiddenSeriesItems:[],...mp};
     const liveGroups=[...new Set(live.map(x=>x.group).filter(Boolean))],visibleChannels=live.filter(x=>!channelPrefs.hiddenGroups.includes(x.group)&&!channelPrefs.hiddenChannels.includes(x.key)).length;
     const adultGroups=liveGroups.filter(lmIsAdultGroup),adultChannels=live.filter(x=>lmIsAdultGroup(x.group));
     box.innerHTML=`<div class=iptvManagerHead><div><span class=kicker>IPTV MANAGER</span><h3>${esc(p?.name||'IPTV')} content control</h3><p class=muted>One place to decide what is visible in Live TV, Guide, Movies and Series.</p></div><div class=iptvManagerHeadActions><button class=btn onclick=iptvExportFilters()>Export</button><button class=btn onclick=iptvImportFilters()>Import</button></div></div>
     <div class=iptvDashboard>
-      <button onclick="showPersonalSourceTab('live',document.querySelector('[data-source-tab=live]'))"><b>${visibleChannels}/${live.length}</b><span>Live channels</span><small>${liveGroups.length-channelPrefs.hiddenGroups.length}/${liveGroups.length} groups visible</small></button>
+      <button onclick="showPersonalSourceTab('live',document.querySelector('[data-source-tab=live]'))"><b>${visibleChannels}/${live.length}</b><span>Live channels</span><small>${liveGroups.filter(g=>!channelPrefs.hiddenGroups.includes(g)).length}/${liveGroups.length} groups visible</small></button>
       <button onclick="showPersonalSourceTab('live',document.querySelector('[data-source-tab=live]'))"><b>${adultGroups.length}</b><span>Adult (18+) groups</span><small>${adultChannels.length} channels · explicit opt-in</small></button>
-      ${p?.type==='xtream'?`<button onclick="showPersonalSourceTab('vod',document.querySelector('[data-source-tab=vod]'))"><b>${vod.length-cataloguePrefs.hiddenVodCategories.length}/${vod.length}</b><span>Movie groups</span><small>${cataloguePrefs.hiddenVodCategories.length} hidden</small></button><button onclick="showPersonalSourceTab('series',document.querySelector('[data-source-tab=series]'))"><b>${series.length-cataloguePrefs.hiddenSeriesCategories.length}/${series.length}</b><span>Series groups</span><small>${cataloguePrefs.hiddenSeriesCategories.length} hidden</small></button>`:''}
+      ${p?.type==='xtream'?`<button onclick="showPersonalSourceTab('vod',document.querySelector('[data-source-tab=vod]'))"><b>${vod.filter(c=>!cataloguePrefs.hiddenVodCategories.includes(String(c.id))).length}/${vod.length}</b><span>Movie groups</span><small>${cataloguePrefs.hiddenVodCategories.length} hidden</small></button><button onclick="showPersonalSourceTab('series',document.querySelector('[data-source-tab=series]'))"><b>${series.filter(c=>!cataloguePrefs.hiddenSeriesCategories.includes(String(c.id))).length}/${series.length}</b><span>Series groups</span><small>${cataloguePrefs.hiddenSeriesCategories.length} hidden</small></button>`:''}
       <button onclick="showPersonalSourceTab('rules',document.querySelector('[data-source-tab=rules]'))"><b>${iptvLoadRules().length}</b><span>Smart rules</span><small>Automatic filtering</small></button>
     </div>
     <div class="card iptvManagerSync"><div class=sectionHead><div><h4>Provider sync</h4><p class=muted>${syncDiag?`${esc(syncDiag.mode||'manual')} · ${syncDiag.recentFailures||0} recent failures`:'Sync status unavailable'}</p></div><div class=row><button class=btn onclick="previewPersonalIptvChanges(this)">Preview changes</button><button class="btn primaryBtn" onclick="reloadPersonalIptv(this)">↻ Reload Live TV</button><button class=btn onclick="openIptvSyncDiagnostics()">Diagnostics</button></div></div><div id=personalIptvSyncResult class=muted></div></div>
     <div class="card iptvHelp"><h4>Fast filtering examples</h4><div class=iptvExamples><button onclick="iptvQuickRule('all','show','Sweden')">Show Sweden</button><button onclick="iptvQuickRule('all','show','Sport')">Show Sport</button><button onclick="iptvQuickRule('all','hide','Adult')">Hide Adult</button><button onclick="iptvQuickRule('live','show','4K')">Show Live 4K</button><button onclick="iptvQuickRule('vod','show','Kids')">Show Kids Movies</button><button onclick="iptvQuickRule('series','show','Nordic')">Show Nordic Series</button></div><p class=muted>Tip: use Search + “Uncheck matches” when you want manual control; use Smart Filters when the provider refreshes its groups often.</p></div>`;
-  }catch(e){box.innerHTML=errorCard(e)}
+  }catch(e){if(box.isConnected&&epoch===personalEditorEpoch)box.innerHTML=errorCard(e)}
 }
 async function previewPersonalIptvChanges(btn){const id=personalSourceEditorProviderId,box=$('#personalIptvSyncResult');if(!id)return;btn&&(btn.disabled=true);if(box)box.textContent='Comparing current library with provider…';try{const r=await jpost('/api/providers/'+encodeURIComponent(id)+'/refresh-live-preview',{});if(box)box.innerHTML=`<b>Preview:</b> +${r.added} new · ~${r.updated} updated · −${r.removed} removed · ${r.unchanged} unchanged · ${r.total} total`;}catch(e){if(box)box.textContent=friendlyError(e)}finally{btn&&(btn.disabled=false)}}
 async function reloadPersonalIptv(btn){const id=personalSourceEditorProviderId,box=$('#personalIptvSyncResult');if(!id||!confirm('Reload Live TV from this provider? Existing visibility choices are preserved.'))return;btn&&(btn.disabled=true);try{const r=await jpost('/api/providers/'+encodeURIComponent(id)+'/refresh-live',{});if(box)box.innerHTML=`<b>Reload complete:</b> +${r.added} new · ~${r.updated} updated · −${r.removed} removed · ${r.unchanged} unchanged`;await renderIptvManagerOverview()}catch(e){if(box)box.textContent=friendlyError(e)}finally{btn&&(btn.disabled=false)}}
@@ -5113,8 +5221,7 @@ window.MyOnlineLiveExperience={
     const healthy=()=>{this.lastPlayingAt=Date.now();this.recoveryAttempts=0;clearTimeout(this.recoveryTimer)};
     video.addEventListener('playing',healthy);
     video.addEventListener('timeupdate',()=>{if(!video.paused)healthy()},{passive:true});
-    video.addEventListener('waiting',()=>this.armRecovery(video));
-    video.addEventListener('stalled',()=>this.armRecovery(video));
+    // The active player owns buffering and reconnection; this legacy layer only handles input.
     this.installSwipe(video);
     this.installMediaSession();
   },

@@ -366,6 +366,23 @@ internal static class Program
             foreach(var x in new[]{(a,bp),(b,ap),(admin,ap)}) foreach(var path in new[]{"/api/providers/"+x.Item2+"/edit","/api/channels/"+x.Item2,"/api/epg/"+x.Item2,"/api/vod/"+x.Item2+"/categories","/api/channel-preferences/"+x.Item2}) await Call(x.Item1,HttpMethod.Get,path,expected:HttpStatusCode.NotFound);
             var edit=(await Call(a,HttpMethod.Get,$"/api/providers/{ap}/edit")).GetRawText();T.Assert(!edit.Contains("private-alice"),"provider credential redaction");
             await Call(b,HttpMethod.Post,$"/api/catalogue-preferences/{ap}/bulk",new{kind="vod"},expected:HttpStatusCode.Forbidden);
+            var catRoute=$"/api/catalogue-preferences/{ap}/bulk";
+            await Call(a,HttpMethod.Post,catRoute,new{kind="vod",hiddenCategories=new[]{"outside-group","inside-group"},hiddenItems=new[]{"outside-title","inside-title"},replaceItems=true});
+            var cat=await Call(a,HttpMethod.Post,catRoute,new{kind="vod",itemScope=new[]{"inside-title","new-title"},hiddenItems=new[]{"new-title","not-in-scope"}});
+            T.Assert(cat.GetProperty("hiddenVodCategories").GetArrayLength()==2,"scoped title edit preserves categories");
+            T.Assert(cat.GetProperty("hiddenVodItems").EnumerateArray().Select(x=>x.GetString()).OrderBy(x=>x).SequenceEqual(new[]{"new-title","outside-title"}),"scoped title edit preserves other categories' titles");
+            cat=await Call(a,HttpMethod.Post,catRoute,new{kind="vod",categoryScope=new[]{"inside-group"},hiddenCategories=Array.Empty<string>()});
+            T.Assert(cat.GetProperty("hiddenVodCategories").EnumerateArray().Select(x=>x.GetString()).SequenceEqual(new[]{"outside-group"}),"scoped category edit preserves unloaded categories");
+            T.Assert(cat.GetProperty("hiddenVodItems").GetArrayLength()==2,"category edit preserves title choices");
+            var channelRoute=$"/api/channel-preferences/{ap}/bulk";
+            await Call(a,HttpMethod.Post,channelRoute,new{hiddenGroups=new[]{"outside-group","inside-group"},hiddenChannels=new[]{"outside-channel","inside-channel"}});
+            var livePref=await Call(a,HttpMethod.Post,channelRoute,new{groupScope=new[]{"inside-group"},hiddenGroups=Array.Empty<string>()});
+            T.Assert(livePref.GetProperty("hiddenGroups").EnumerateArray().Select(x=>x.GetString()).SequenceEqual(new[]{"outside-group"}),"scoped group edit keeps other groups");
+            T.Assert(livePref.GetProperty("hiddenChannels").GetArrayLength()==2,"group edit preserves channel choices");
+            livePref=await Call(a,HttpMethod.Post,channelRoute,new{channelScope=new[]{"inside-channel"},hiddenChannels=Array.Empty<string>()});
+            T.Assert(livePref.GetProperty("hiddenChannels").EnumerateArray().Select(x=>x.GetString()).SequenceEqual(new[]{"outside-channel"}),"scoped channel edit preserves unavailable channels");
+            await Call(b,HttpMethod.Post,channelRoute,new{channelScope=new[]{"outside-channel"},hiddenChannels=Array.Empty<string>()},expected:HttpStatusCode.Forbidden);
+            T.Pass("Scoped channel and catalogue selections preserve unrelated visibility and provider ownership");
             T.Pass(".NET multi-user account/profile/provider isolation black-box regression");
         }finally{Stop(p);try{Directory.Delete(data,true);}catch{}}
     }
