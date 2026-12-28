@@ -1,4 +1,4 @@
-## Unreleased — Channel and content management
+## v41.3.3 — Channel and content management
 
 - Make Live TV group/channel and movie/series visibility management responsive, searchable and scoped to the current selection; show effective channel visibility, save progress and errors, and preserve unrelated hidden selections and aliases.
 - Guard asynchronous configuration and category navigation from stale responses.
