@@ -1733,7 +1733,7 @@ function installNativeVodSeek(video){
   video.addEventListener('loadedmetadata',sync);video.addEventListener('durationchange',sync);video.addEventListener('timeupdate',sync);sync();
 }
 
-async function tryDirectVodPlayback(token,name,mediaId,poster,requestedResume,video){
+async function tryDirectVodPlayback(token,name,mediaId,poster,requestedResume,video=$('#video')){
   let caps=null;try{caps=await api('/api/media/capabilities/'+encodeURIComponent(token))}catch{return false}
   if(!caps?.direct||!caps?.directUrl||!isCurrentPlaybackVideo(video))return false;
   const st=$('#mediaPlaybackStatus');if(st)st.textContent='Direct play · preparing timeline…';
@@ -1784,7 +1784,7 @@ async function playServerMedia(token,name,mediaId=null,forceTranscode=false,post
   // v41.1.0: Direct Play is also the preferred resume path. Byte-range playback lets the
   // browser seek to the saved position without creating a new FFmpeg session.
   if(!forceTranscode){
-    try{if(await tryDirectVodPlayback(token,name,mediaId,poster,initialResume,video))return}catch(e){console.warn('Direct VOD fallback to compatibility HLS',e)}
+    try{if(await tryDirectVodPlayback(token,name,mediaId,poster,initialResume))return}catch(e){console.warn('Direct VOD fallback to compatibility HLS',e)}
   }
   if(generation!==livePlaybackGeneration||!isCurrentPlaybackVideo(video))return;
 
@@ -2013,8 +2013,7 @@ function installStopMediaSession(){
   try{navigator.mediaSession.setActionHandler('stop',stopCurrentPlayback)}catch{}
 }
 function destroyPlayer(){
-  ++livePlaybackGeneration;++vodSeekGeneration;
-  stopLiveReliability();liveUserPaused=true;
+  ++livePlaybackGeneration;stopLiveReliability();++vodSeekGeneration;liveUserPaused=true;
   const video=$('#video');
   if(video&&video.dataset.playbackStopped!=='1'){
     // Save before HLS detaches or load() resets the absolute timeline.
