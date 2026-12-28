@@ -95,3 +95,7 @@ Release tags are immutable. The script aborts instead of replacing an existing l
 
 ## Roadmap release line
 After v39.8.5 the planned line is v39.9.0 Downloads 2.0, v39.10.0 Continue Watching 2.0, v39.11.0 IPTV Manager 2.0, v39.12.0 Live TV 2.0, then v40.0.0 MyOnlineTV Experience 2.0. The version guard accepts the next patch, next minor `.0`, or next major `.0.0` only.
+
+## Verified cloud publication (v41.3.1+)
+
+In GitHub Actions, select **Release → Run workflow → main**. Leave `publish_version` blank for a dry run, or enter the exact canonical tag from `VERSION`, such as `v41.3.1`, to publish. The workflow retains the existing Windows structural and security gates, Linux build and runtime regression tests, browser tests, version policy, artifact smoke checks and checksums. Only after these succeed does it verify main has not moved, recheck local/remote tag and release collisions, push an immutable annotated tag, and upload the release assets as a draft. It verifies the downloaded assets before making the release stable/latest. The existing Windows `RELEASE.cmd` remains supported. If an immutable tag was created but asset publication failed, rerun the same tagged workflow rather than moving the tag. Real target-LXC/device smoke tests remain required for production sign-off.
