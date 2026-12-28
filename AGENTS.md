@@ -29,7 +29,11 @@ quoted, documented, or discussed.
 - `.github/workflows/validate.yml` validates main pushes, pull requests and
   manual runs. `.github/workflows/release.yml` builds the framework-dependent
   Linux x64 distribution and publishes GitHub Releases on `v*` tag pushes.
-  Manual release-workflow dispatch alone does not publish a GitHub Release.
+  Manual release-workflow dispatch without inputs validates only. Explicit
+  dispatch from main with `publish_version` matching the canonical VERSION tag
+  runs the same existing gates on hosted runners, verifies remote main and tag
+  availability, creates the immutable tag, verifies uploaded draft assets,
+  and then publishes the release.
 - Use canonical tags `v<VERSION>`. The workflow accepts legacy `v.<VERSION>`
   tags, but do not create new tags using that legacy spelling.
 
@@ -153,7 +157,9 @@ When the user requests `release check`:
 - Never ignore build or test failures. Missing tooling is a blocked check, not
   permission to skip validation and publish.
 - Always use the repository's existing release scripts and workflows. Do not
-  invent a parallel release process.
+  invent a parallel release process. The explicitly approved cloud publication
+  path in `release.yml` is an alternative to the existing Windows publisher;
+  never skip its required checks or claim target-LXC runtime sign-off from CI.
 - Inspect `PUBLISH.ps1` before execution. Its release-version guard must reject
   regressions and local/remote canonical or legacy tag collisions before commit
   or push, and recheck collisions before creating a new immutable tag.

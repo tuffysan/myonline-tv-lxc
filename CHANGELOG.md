@@ -1,4 +1,4 @@
-## Unreleased — cross-device navigation and layout
+## v41.3.1 — Cross-device navigation, layout and distribution
 
 - Distinguish large touch tablets from TV browsers and provide a local automatic/TV layout preference.
 - Improve visible navigation state, phone menu, tablet labels, app-shell visibility, and remote focus/keyboard handling.
@@ -8,6 +8,7 @@
 - Add integrated official YouTube playback and navigation; preserve the authenticated loopback resolver contract for separately operated legacy bridges.
 - Separate the experimental bridge from standard Proxmox installation, update and release packaging; existing bridge services are left untouched.
 - Enforce the distribution dependency policy in local release and GitHub Actions validation.
+- Allow explicitly confirmed main-branch releases via GitHub Actions, with the existing Windows security/production gates, immutable tags, and uploaded asset verification before stable publication.
 
 ## v41.1.0 — Playback Core
 - Rebuilt VOD decision path around reliable Direct Play and deterministic H.264/AAC HLS fallback.
