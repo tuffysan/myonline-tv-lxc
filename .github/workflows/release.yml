@@ -179,11 +179,17 @@ jobs:
 
           tar -C dist/publish -czf "/tmp/${APP}" .
 
-          tar \
-            --exclude='.git' \
-            --exclude='app/bin' \
-            --exclude='app/obj' \
-            --exclude='dist' \
+          # Package the exact tracked source, not generated test data or browser dependencies.
+          SRC_TMP="$(mktemp -d)"
+          trap 'rm -rf "${SRC_TMP}"' EXIT
+          git archive --format=tar HEAD | tar -xf - -C "${SRC_TMP}"
+          tar -C "${SRC_TMP}" \
+            --exclude='./app/bin' \
+            --exclude='./app/obj' \
+            --exclude='./dist' \
+            --exclude='*/bin' \
+            --exclude='*/obj' \
+            --exclude='*/node_modules' \
             --exclude='*.tar.gz' \
             --exclude='SHA256SUMS-RELEASE.txt' \
             -czf "/tmp/${SRC}" .
@@ -215,7 +221,13 @@ jobs:
           grep "  release.json$" SHA256SUMS-RELEASE.txt
 
           tar -tzf "${APP}" >/dev/null
-          tar -tzf "${SRC}" >/dev/null
+          tar -tzf "${SRC}" > /tmp/myonline-source-contents
+          grep -Fxq "./VERSION" /tmp/myonline-source-contents
+          grep -Fxq "./scripts/update-local.sh" /tmp/myonline-source-contents
+          if grep -Eq '/scripts/youtube-bridge/|/node_modules/' /tmp/myonline-source-contents; then
+            echo "::error::Excluded bridge or generated dependencies found in source package."
+            exit 1
+          fi
 
           VERSION_IN_JSON="$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' release.json | head -n1)"
           test -n "${VERSION_IN_JSON}"
