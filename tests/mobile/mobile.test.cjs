@@ -29,6 +29,10 @@ const server = http.createServer(async (req, res) => {
     const epg=channels.flatMap(c=>[{channel:c.id,title:'Current programme',start:new Date(now-1800000),stop:new Date(now+1800000)},{channel:c.id,title:'Next programme',start:new Date(now+1800000),stop:new Date(now+3600000)}]);
     let continueItems=[{id:'iptv-movie:p:1',title:'Ångström',positionSeconds:90,durationSeconds:500}];
     let playbackCounter=0,heldStart=null;
+    let livePrefs={hiddenGroups:[],hiddenChannels:[],aliases:{}};
+    let cataloguePrefsFixture={hiddenVodCategories:[],hiddenVodItems:[],hiddenSeriesCategories:[],hiddenSeriesItems:[]};
+    let failSave=false;
+    const scoped=(old,hidden,scope)=>[...new Set([...old.filter(x=>!scope.includes(x)),...hidden.filter(x=>scope.includes(x))])];
     const releasedSessions=[];
     function holdPlaybackStart(){
       let release,seen;
@@ -56,7 +60,23 @@ const server = http.createServer(async (req, res) => {
         releasedSessions.push(decodeURIComponent(p.slice('/api/live/session/'.length)));body={};
       }
       else if(p==='/api/providers')body=[{id:'p',name:'Test source',type:'xtream'},{id:'p2',name:'Second source',type:'xtream'}];
-      else if(p.startsWith('/api/channel-preferences/'))body={hiddenGroups:[],hiddenChannels:[],aliases:{}};
+      else if(p.startsWith('/api/channel-preferences/')){
+        if(p.endsWith('/bulk')&&route.request().method()==='POST'){
+          if(failSave){await route.fulfill({status:500,body:'Save failed'});return;}
+          const req=route.request().postDataJSON();
+          if(req.groupScope)livePrefs.hiddenGroups=scoped(livePrefs.hiddenGroups,req.hiddenGroups,req.groupScope);
+          if(req.channelScope)livePrefs.hiddenChannels=scoped(livePrefs.hiddenChannels,req.hiddenChannels,req.channelScope);
+        }
+        body=livePrefs;
+      }
+      else if(p.startsWith('/api/catalogue-preferences/')){
+        if(p.endsWith('/bulk')&&route.request().method()==='POST'){
+          const req=route.request().postDataJSON(),prefix=req.kind==='vod'?'hiddenVod':'hiddenSeries';
+          if(req.categoryScope)cataloguePrefsFixture[prefix+'Categories']=scoped(cataloguePrefsFixture[prefix+'Categories'],req.hiddenCategories,req.categoryScope);
+          if(req.itemScope)cataloguePrefsFixture[prefix+'Items']=scoped(cataloguePrefsFixture[prefix+'Items'],req.hiddenItems,req.itemScope);
+        }
+        body=cataloguePrefsFixture;
+      }
       else if(p.startsWith('/api/channels/'))body=channels;
       else if(p.startsWith('/api/epg/'))body=epg;
       else if(p==='/api/continue'&&route.request().method()==='DELETE')continueItems=[];
@@ -246,6 +266,92 @@ const server = http.createServer(async (req, res) => {
     assert.ok(releasedSessions.includes(activeId),'Active live session is released');
     assert.equal(await page.locator('#video').count(),0);
     console.log('PASS Stop playback releases live/VOD sessions, including late arrivals');
+    // Filtered channel selections never touch channels outside the scope; a
+    // failed save restores the checkbox, and hidden groups affect the count.
+    livePrefs.hiddenChannels=['outside-catalogue','c8'];
+    await page.evaluate(()=>openPersonalIptvEditor('p',{id:'p',name:'Test source',type:'xtream'}));
+    await page.locator('[data-source-tab=live]').click();
+    await page.waitForSelector('#sourceLiveChannels [data-personal-channel]');
+    await page.locator('#sourceLiveSearch').fill('Channel 12');
+    assert.equal(await page.locator('#sourceLiveChannels [data-source-search]:visible').count(),1);
+    page.once('dialog',d=>d.accept());
+    await page.getByRole('button',{name:'Hide matches',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('.sourceSaveStatus')?.textContent==='Saved');
+    assert.deepEqual(livePrefs.hiddenChannels.sort(),['c12','c8','outside-catalogue']);
+    failSave=true;
+    await page.locator('[data-personal-channel][value=c12]').check();
+    await page.waitForFunction(()=>document.querySelector('.sourceSaveStatus')?.textContent.startsWith('Not saved'));
+    assert.equal(await page.locator('[data-personal-channel][value=c12]').isChecked(),false);
+    failSave=false;
+    await page.locator('#sourceLiveSearch').fill('');
+    await page.locator('[data-personal-group][value=News]').uncheck();
+    await page.waitForFunction(()=>document.querySelector('#personalLiveSummary')?.textContent.includes('0 of 30 channels visible'));
+    await page.locator('[data-personal-group][value=News]').check();
+    await page.waitForFunction(()=>document.querySelector('.sourceSaveStatus')?.textContent==='Saved');
+    // Bulk editing titles in Drama must preserve existing category and
+    // unrelated title choices, even if a provider refresh doesn't return them.
+    cataloguePrefsFixture.hiddenVodCategories=['another-category'];
+    cataloguePrefsFixture.hiddenVodItems=['outside-category'];
+    await page.locator('[data-source-tab=vod]').click();
+    await page.locator('#sourceCatalogueCategory').selectOption('a');
+    await page.waitForSelector('[data-iptv-item-check]');
+    await page.locator('#sourceCatalogueSearch').fill('Ångström');
+    page.once('dialog',d=>d.accept());
+    await page.locator('#sourceCatalogueItems').getByRole('button',{name:'Uncheck matches',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('.sourceSaveStatus')?.textContent==='Saved');
+    assert.deepEqual(cataloguePrefsFixture.hiddenVodCategories,['another-category']);
+    assert.deepEqual(cataloguePrefsFixture.hiddenVodItems.sort(),['1','outside-category']);
+    assert.equal(await page.locator('[data-iptv-item-check][value="2"]').isChecked(),true);
+    livePrefs={hiddenGroups:[],hiddenChannels:[],aliases:{}};
+    cataloguePrefsFixture={hiddenVodCategories:[],hiddenVodItems:[],hiddenSeriesCategories:[],hiddenSeriesItems:[]};
+    await page.evaluate(()=>show('live'));
+    await page.evaluate(()=>playLive('c1','Channel 1'));
+    const beforeZap=await page.evaluate(()=>activeLiveSession);
+    await page.locator('#liveChannelPickerButton').click();
+    await page.locator('#livePickerSearch').fill('Channel 12');
+    assert.equal(await page.locator('.livePickerChannel').count(),1);
+    await page.locator('.livePickerChannel').click();
+    await page.waitForFunction(()=>liveCurrentChannel?.key==='c12'&&activeLiveSession!==null);
+    assert.notEqual(await page.evaluate(()=>activeLiveSession),beforeZap);
+    for(let i=0;i<40&&!releasedSessions.includes(beforeZap);i++)await new Promise(r=>setTimeout(r,25));
+    assert.ok(releasedSessions.includes(beforeZap),'Channel change releases previous stream');
+    await page.locator('#liveChannelPickerButton').click();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#liveChannelPicker').count(),0);
+    await page.locator('#liveStop').click();
+    console.log('PASS scoped visibility, save rollback, searched channel switch and stream release');
+    const adaptive=await page.evaluate(()=>{
+      const fixture=document.createElement('video');document.body.append(fixture);
+      const h={config:{maxBufferLength:8,maxMaxBufferLength:16,liveSyncDurationCount:1}};
+      installLiveReliability(fixture,()=>h,()=>{throw new Error('Unexpected restart')});
+      fixture.dispatchEvent(new Event('playing'));
+      fixture.dispatchEvent(new Event('waiting'));
+      fixture.dispatchEvent(new Event('playing'));
+      fixture.dispatchEvent(new Event('waiting'));
+      const result={target:h.config.maxBufferLength,max:h.config.maxMaxBufferLength,sync:h.config.liveSyncDurationCount};
+      stopLiveReliability();fixture.remove();return result;
+    });
+    assert.deepEqual(adaptive,{target:24,max:36,sync:3},'Repeated live stalls increase a bounded buffer');
+    console.log('PASS bounded adaptive live buffer');
+    const vodAdaptive=await page.evaluate(()=>{
+      const fixture=document.createElement('video');document.body.append(fixture);
+      const oldHls=window.Hls;if(!oldHls)window.Hls={Events:{FRAG_LOADED:'frag'}};
+      const h={config:{maxBufferLength:60,maxMaxBufferLength:120},on(){},off(){}};
+      const state=installAdaptiveVodBuffer(fixture,h);
+      fixture.dispatchEvent(new Event('waiting'));
+      const startup=h.config.maxBufferLength;
+      fixture.dispatchEvent(new Event('playing'));
+      fixture.dispatchEvent(new Event('waiting'));
+      fixture.dispatchEvent(new Event('stalled'));
+      const duplicate=h.config.maxBufferLength;
+      fixture.dispatchEvent(new Event('playing'));
+      fixture.dispatchEvent(new Event('waiting'));
+      const target=h.config.maxBufferLength,max=h.config.maxMaxBufferLength;
+      state.dispose();const disposed=!adaptiveBufferSessions.has(fixture);fixture.remove();if(!oldHls)delete window.Hls;
+      return {startup,duplicate,target,max,disposed}
+    });
+    assert.deepEqual(vodAdaptive,{startup:60,duplicate:60,target:90,max:120,disposed:true},'VOD starts promptly, counts distinct stalls and respects a phone-sized buffer');
+    console.log('PASS device-aware VOD buffering and cleanup');
 
     await page.evaluate(()=>openMobileCollection('continue'));
     assert.match(await page.locator('#collectionItems').innerText(),/Ångström/);
@@ -335,9 +441,27 @@ const server = http.createServer(async (req, res) => {
         assert.ok(await devicePage.locator('#chan [data-live-index]').first().evaluate(el=>el.getBoundingClientRect().top<innerHeight-76),'Portrait tablet shows a channel before scrolling');
       }
       if(screenshotDir)await devicePage.screenshot({path:path.join(screenshotDir,name+'-live.png')});
+      if(device.name==='tv'){
+        await devicePage.evaluate(()=>playLive('c1','Channel 1'));
+        await devicePage.locator('#liveChannelPickerButton').focus();
+        await devicePage.keyboard.press('Enter');
+        await devicePage.waitForSelector('#liveChannelPicker[open]');
+        assert.equal(await devicePage.evaluate(()=>document.activeElement?.getAttribute('aria-current')),'true');
+        await devicePage.keyboard.press('ArrowDown');
+        assert.match(await devicePage.evaluate(()=>document.activeElement.textContent),/Channel 2/);
+        await devicePage.keyboard.press('Enter');
+        await devicePage.waitForFunction(()=>liveCurrentChannel?.key==='c2');
+        await devicePage.locator('#liveStop').click();
+      }
       await devicePage.evaluate(()=>show('guide'));
       await devicePage.waitForSelector('.guideHeader');
       if(screenshotDir)await devicePage.screenshot({path:path.join(screenshotDir,name+'-guide.png')});
+      await devicePage.evaluate(()=>openPersonalIptvEditor('p',{id:'p',name:'Test source',type:'xtream'}));
+      await devicePage.locator('[data-source-tab=live]').click();
+      await devicePage.waitForSelector('#sourceLiveChannels [data-personal-channel]');
+      assert.ok(await devicePage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'Source editor fits '+name);
+      assert.ok(await devicePage.locator('#sourceLiveChannels [data-personal-channel]').first().isVisible(),'Channel selection reachable on '+name);
+      if(screenshotDir)await devicePage.screenshot({path:path.join(screenshotDir,name+'-source-config.png')});
       await devicePage.evaluate(()=>show('home'));
       await devicePage.waitForSelector('[data-continue-id="iptv-movie:p:1"]');
       if(device.name==='phone'){
