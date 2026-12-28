@@ -222,13 +222,15 @@ const server = http.createServer(async (req, res) => {
       await page.evaluate(mode=>{
         window.pendingStopTest=mode==='live'?playLive('c1','Channel 1'):playServerMedia('stop-fixture','Movie fixture','stop-fixture',true);
       },mode);
-      const sessionId=await gate.arrived;
-      const stop=page.locator(mode==='live'?'#liveStop':'#mediaStop');
-      await stop.waitFor({state:'visible'});
-      assert.equal(await stop.getAttribute('aria-label'),'Stop playback');
-      await stop.tap();
-      assert.equal(await page.locator('#video').count(),0);
-      gate.release();
+      let sessionId;
+      try{
+        sessionId=await Promise.race([gate.arrived,new Promise((_,reject)=>setTimeout(()=>reject(new Error('No mock start for '+mode)),10000).unref())]);
+        const stop=page.locator(mode==='live'?'#liveStop':'#mediaStop');
+        await stop.waitFor({state:'visible'});
+        assert.equal(await stop.getAttribute('aria-label'),'Stop playback');
+        await stop.tap();
+        assert.equal(await page.locator('#video').count(),0);
+      }finally{gate.release()}
       await page.evaluate(()=>window.pendingStopTest);
       await page.waitForFunction(()=>activeLiveSession===null&&activeMediaSession===null);
       for(let i=0;i<40&&!releasedSessions.includes(sessionId);i++)await new Promise(r=>setTimeout(r,25));

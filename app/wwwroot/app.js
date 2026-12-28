@@ -2044,7 +2044,7 @@ function stopCurrentPlayback(){
   document.querySelector('#tvPlaybackOverlay')?.remove();
   if(live){
     liveCurrentChannel=null;
-    wrap.innerHTML='<div class="liveEmptyState"><div class="liveEmptyIcon" aria-hidden="true">■</div><h2 role="status">Playback stopped</h2><p>Choose a channel to continue watching.</p></div>';
+    wrap.innerHTML='<div class="liveEmptyState"><div class="liveEmptyIcon" aria-hidden="true">■</div><h2 aria-live="polite">Playback stopped</h2><p>Choose a channel to continue watching.</p></div>';
     if(channel){
       const replay=document.createElement('button');
       replay.type='button';replay.className='btn';replay.textContent='▶ Play channel again';
