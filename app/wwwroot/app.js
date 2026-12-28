@@ -1040,10 +1040,10 @@ function installLiveReliability(video,hlsRef,restart){
   video.addEventListener('play',()=>{liveUserPaused=false;liveRecoveryAttempts=0;lastProgress=Date.now()});
   video.addEventListener('timeupdate',()=>{if(Math.abs((video.currentTime||0)-lastTime)>.15){lastTime=video.currentTime||0;lastProgress=Date.now();liveRecoveryAttempts=0}});
   const recover=async(reason)=>{
-    if(liveUserPaused||document.hidden||liveRecoveryAttempts>=LIVE_MAX_RECOVERY_ATTEMPTS)return;
+    if(!isCurrentPlaybackVideo(video)||liveUserPaused||document.hidden||liveRecoveryAttempts>=LIVE_MAX_RECOVERY_ATTEMPTS)return;
     liveRecoveryAttempts++;liveStatus('Reconnecting live TV…','loading');
     try{const hh=hlsRef?.();if(hh){if(reason==='media'){hh.recoverMediaError();}else{hh.startLoad(-1)}}await video.play();return}catch{}
-    if(liveRecoveryAttempts>=3)try{await restart()}catch{}
+    if(isCurrentPlaybackVideo(video)&&liveRecoveryAttempts>=3)try{await restart()}catch{}
   };
   video.addEventListener('waiting',()=>{if(liveBufferAhead(video)<1.5)setTimeout(()=>{if(!liveUserPaused&&video.readyState<3)recover('waiting')},1800)});
   video.addEventListener('stalled',()=>recover('stalled'));
@@ -1064,35 +1064,38 @@ async function playLive(channelKey,name,forceTranscode=false){
   if(!wrap)return;
   const selected=channelByKey(channelKey)||{key:channelKey,name};liveCurrentChannel=selected;rememberLiveChannel(selected);
   wrap.innerHTML=`<div class="playerCard livePlayer premiumLivePlayer"><video id=video controls autoplay playsinline></video>${liveOverlay(selected)}
-    <div class="liveControls premiumLiveControls"><button class=btn onclick="stepLiveChannel(-1)">← Previous</button><button class=btn onclick="stepLiveChannel(1)">Next →</button><button class="btn recordBtn" onclick='recordLiveNow(${JSON.stringify(channelKey)},${JSON.stringify(name)})'>● Record</button><button class=btn onclick="togglePlayerFit()">▣ Fit</button><button class=btn onclick="toggleLiveFullscreen()">⛶ Fullscreen</button></div>
+    <div class="liveControls premiumLiveControls"><button id="liveStop" class="btn playbackStopButton" type="button" aria-label="Stop playback" title="Stop playback">■ Stop</button><button class=btn onclick="stepLiveChannel(-1)">← Previous</button><button class=btn onclick="stepLiveChannel(1)">Next →</button><button class="btn recordBtn" onclick='recordLiveNow(${JSON.stringify(channelKey)},${JSON.stringify(name)})'>● Record</button><button class=btn onclick="togglePlayerFit()">▣ Fit</button><button class=btn onclick="toggleLiveFullscreen()">⛶ Fullscreen</button></div>
     <div class=liveStatusRow><div id=livePlaybackStatus class=livePlaybackStatus>Connecting to channel…</div><div class=nowPlaying>${esc(name)}</div></div></div>`;
+  const video=wrap.querySelector('#video');
+  wrap.querySelector('#liveStop').onclick=stopCurrentPlayback;
+  installStopMediaSession();
   wrap.scrollIntoView({behavior:'smooth',block:'start'});
   try{
     const info=await api('/api/live/start/'+encodeURIComponent(currentProvider)+'/'+encodeURIComponent(channelKey)+(forceTranscode?'?transcode=true':''),{method:'POST'});
-    if(generation!==livePlaybackGeneration)return;
+    if(generation!==livePlaybackGeneration){releasePlaybackSession(info.sessionId);return}
     activeLiveSession=info.sessionId;
 
     let state=null;
     const deadline=Date.now()+22000;
-    while(Date.now()<deadline){
+    while(Date.now()<deadline&&generation===livePlaybackGeneration){
       state=await api(vodStatusUrl(info.statusUrl||('/api/live/status/'+encodeURIComponent(info.sessionId)),LIVE_STARTUP_SEGMENTS));
+      if(generation!==livePlaybackGeneration)return;
       if(state.status==='ready')break;
       if(state.status==='failed')throw new Error(state.error||'FFmpeg could not prepare this channel.');
       liveStatus('Preparing browser stream…','loading');
       await new Promise(r=>setTimeout(r,500));
     }
+    if(generation!==livePlaybackGeneration)return;
     if(!state||state.status!=='ready')throw new Error('Live TV startup timed out.');
-
-    const video=$('#video');
-    if(!video)return;
+    if(!isCurrentPlaybackVideo(video))return;
     const playbackUrl=state.playbackUrl||info.playbackUrl;
     if(window.Hls&&Hls.isSupported()){
       hls=new Hls({enableWorker:true,lowLatencyMode:true,liveSyncDurationCount:1,liveMaxLatencyDurationCount:3,maxLiveSyncPlaybackRate:1.25,backBufferLength:15,maxBufferLength:8,maxMaxBufferLength:16,startFragPrefetch:true});
       hls.loadSource(playbackUrl);hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED,()=>video.play().catch(()=>{}));
+      hls.on(Hls.Events.MANIFEST_PARSED,()=>{if(isCurrentPlaybackVideo(video))video.play().catch(()=>{})});
       installLiveReliability(video,()=>hls,()=>playLive(channelKey,name,forceTranscode));
       hls.on(Hls.Events.ERROR,async(_,d)=>{
-        if(d.fatal){
+        if(d.fatal&&isCurrentPlaybackVideo(video)){
           console.warn('HLS fatal',d);
           if(!forceTranscode&&!liveFallbackTried){
             liveFallbackTried=true;
@@ -1107,8 +1110,9 @@ async function playLive(channelKey,name,forceTranscode=false){
     }else if(video.canPlayType('application/vnd.apple.mpegurl')){
       video.src=playbackUrl;installLiveReliability(video,()=>null,()=>playLive(channelKey,name,forceTranscode));await video.play().catch(()=>{});
     }else throw new Error('This browser does not support HLS playback.');
-    liveStatus('Playing','ready');
+    if(generation===livePlaybackGeneration)liveStatus('Playing','ready');
   }catch(e){
+    if(generation!==livePlaybackGeneration)return;
     liveStatus(friendlyError(e),'error');const np=wrap.querySelector('.nowPlaying');if(np)np.textContent=name;
   }
 }
@@ -1289,6 +1293,7 @@ function installMediaDurationDisplay(video,totalSeconds){
   refresh();
 }
 
+let playbackReturnFocus=null;
 function ensureMediaPlayerHost(){
   // v41.0.8: media playback is a first-class main surface, not another item in
   // whatever Home/collection grid happened to launch it.  Older builds reused
@@ -1299,6 +1304,7 @@ function ensureMediaPlayerHost(){
     wrap=document.createElement('div');
     wrap.id='mediaPlayer';
   }
+  if(!wrap.contains(document.activeElement)&&document.activeElement!==document.body)playbackReturnFocus=document.activeElement;
   wrap.classList.add('dynamicMediaPlayer','mediaPlaybackSurface');
   const main=document.querySelector('#app > main')||document.querySelector('main');
   if(main && wrap.parentElement!==main) main.insertBefore(wrap,content);
@@ -1471,7 +1477,7 @@ function installResilientContinueTracking(video,{mediaId,name,url='',poster='',d
   video.dataset.continueId=String(mediaId);
   let lastSavedSecond=-1,lastSaveAt=0;
   const save=(force=false)=>{
-    if(video.dataset.continueRemoved==='true')return;
+    if(video.dataset.playbackStopped==='1'||video.dataset.continueRemoved==='true')return;
     const sec=Math.floor(safeMediaPosition(video));
     const dur=Number(durationSeconds)>0?Number(durationSeconds):(Number.isFinite(video.duration)?video.duration:0);
     if(sec<3)return;
@@ -1484,9 +1490,10 @@ function installResilientContinueTracking(video,{mediaId,name,url='',poster='',d
     lastSavedSecond=sec;lastSaveAt=now;
     jpost('/api/continue',{id:String(mediaId),title:name,url,positionSeconds:sec,updated:new Date().toISOString(),poster:poster||'',durationSeconds:dur>0?dur:null}).catch(()=>{});
   };
+  video._myOnlineTvSavePosition=save;
   video.addEventListener('timeupdate',()=>save(false));
   for(const event of ['pause','waiting','stalled','seeking','seeked','error'])video.addEventListener(event,()=>save(true));
-  video.addEventListener('ended',()=>{video.dataset.continueRemoved='true';api('/api/continue/'+encodeURIComponent(String(mediaId)),{method:'DELETE'}).catch(()=>{})});
+  video.addEventListener('ended',()=>{if(video.dataset.playbackStopped==='1')return;video.dataset.continueRemoved='true';api('/api/continue/'+encodeURIComponent(String(mediaId)),{method:'DELETE'}).catch(()=>{})});
   const pageSave=()=>save(true);
   window.addEventListener('pagehide',pageSave,{once:true});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)save(true)});
@@ -1513,11 +1520,11 @@ function installVodRecovery(video,getHls,savePosition){
   if(!video||video.dataset.vodRecoveryInstalled)return;
   video.dataset.vodRecoveryInstalled='1';
   let stallTimer=null,recoveryStage=0,lastRecoveryAt=0,lastObservedPosition=safeMediaPosition(video);
-  const status=text=>{const el=$('#mediaPlaybackStatus');if(el&&!el.classList.contains('error'))el.textContent=text};
+  const status=text=>{if(!isCurrentPlaybackVideo(video))return;const el=$('#mediaPlaybackStatus');if(el&&!el.classList.contains('error'))el.textContent=text};
   const clearTimer=()=>{if(stallTimer){clearTimeout(stallTimer);stallTimer=null}};
   const healthy=()=>bufferedAheadSeconds(video)>=VOD_RECOVERY_BUFFER_SECONDS;
   const resumeWhenReady=async()=>{
-    if(video.ended||video.dataset.userPaused==='1')return false;
+    if(!isCurrentPlaybackVideo(video)||video.ended||video.dataset.userPaused==='1')return false;
     if(!healthy())return false;
     await video.play().catch(()=>{});
     return !video.paused;
@@ -1533,6 +1540,7 @@ function installVodRecovery(video,getHls,savePosition){
       const pos=safeMediaPosition(video);
       if(pos>lastObservedPosition+.25){lastObservedPosition=pos;recoveryStage=0;status('Playing');return}
       if(await resumeWhenReady()){recovered();return}
+      if(!isCurrentPlaybackVideo(video))return;
       const instance=getHls?.();
       const now=Date.now();
       if(now-lastRecoveryAt<VOD_RECOVERY_COOLDOWN_MS){arm(true);return}
@@ -1570,6 +1578,7 @@ function unifiedPlayerMarkup(name,withStatus=true){
         <div class="mediaSeekRow"><input id="mediaSeekBar" class="mediaSeekBar" type="range" min="0" max="100" value="0" step="1" aria-label="Seek"></div>
         <div class="mediaControlRow">
           <button id="mediaPlayPause" class="mediaControlButton" type="button" aria-label="Play or pause">▶</button>
+          <button id="mediaStop" class="mediaControlButton playbackStopButton" type="button" aria-label="Stop playback" title="Stop playback">■</button>
           <button id="mediaBack10" class="mediaControlButton mediaSkipButton" type="button" aria-label="Back 10 seconds">↶<small>10</small></button>
           <button id="mediaForward10" class="mediaControlButton mediaSkipButton" type="button" aria-label="Forward 10 seconds">↷<small>10</small></button>
           <span class="mediaTimeReadout"><span id="mediaCurrentTime">00:00</span><span class="mediaTimeSeparator"> / </span><span id="mediaTotalTime">--:--</span></span>
@@ -1594,6 +1603,9 @@ function installUnifiedPlayerChrome(video){
   card.dataset.chromeInstalled='1';
   const stage=card.querySelector('.mediaPlayerStage');
   const play=card.querySelector('#mediaPlayPause');
+  const stop=card.querySelector('#mediaStop');
+  stop?.addEventListener('click',e=>{e.stopPropagation();stopCurrentPlayback()});
+  installStopMediaSession();
   const center=card.querySelector('#mediaCenterPlay');
   const fullscreen=card.querySelector('#mediaFullscreen');
   const back10=card.querySelector('#mediaBack10'),forward10=card.querySelector('#mediaForward10');
@@ -1601,7 +1613,7 @@ function installUnifiedPlayerChrome(video){
   let hideTimer=null;
   const sync=()=>{const icon=video.paused?'▶':'❚❚',label=video.paused?'Play':'Pause';for(const button of [play,center])if(button){button.textContent=icon;button.setAttribute('aria-label',label)}card.classList.toggle('isPaused',video.paused)};
   const hide=()=>{
-    if(video.paused||card.querySelector('.mediaPlayerChrome')?.contains(document.activeElement)||document.activeElement===center)return;
+    if(!isCurrentPlaybackVideo(video)||video.paused||card.querySelector('.mediaPlayerChrome')?.contains(document.activeElement)||document.activeElement===center)return;
     card.classList.remove('controlsVisible');
     card.classList.add('controlsAutoHidden');
   };
@@ -1611,12 +1623,12 @@ function installUnifiedPlayerChrome(video){
     clearTimeout(hideTimer);
     if(!video.paused)hideTimer=setTimeout(hide,3000);
   };
-  const toggle=()=>{if(video.paused){video.dataset.userPaused='0';video.play().catch(()=>{})}else{video.dataset.userPaused='1';video.pause()}};
+  const toggle=()=>{if(!isCurrentPlaybackVideo(video))return;if(video.paused){video.dataset.userPaused='0';video.play().catch(()=>{})}else{video.dataset.userPaused='1';video.pause()}};
   const toggleFullscreen=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await card.requestFullscreen()}catch{}};
   play?.addEventListener('click',e=>{e.stopPropagation();toggle();show()});
   center?.addEventListener('click',e=>{e.stopPropagation();toggle();show()});
   fullscreen?.addEventListener('click',e=>{e.stopPropagation();toggleFullscreen();show()});
-  const skip=seconds=>{const absoluteTarget=safeMediaPosition(video)+seconds;if(typeof video._myOnlineTvSeekAbsolute==='function')video._myOnlineTvSeekAbsolute(absoluteTarget);else video.currentTime=Math.max(0,Math.min(Number.isFinite(video.duration)?video.duration:Infinity,video.currentTime+seconds));show()};
+  const skip=seconds=>{if(!isCurrentPlaybackVideo(video))return;const absoluteTarget=safeMediaPosition(video)+seconds;if(typeof video._myOnlineTvSeekAbsolute==='function')video._myOnlineTvSeekAbsolute(absoluteTarget);else video.currentTime=Math.max(0,Math.min(Number.isFinite(video.duration)?video.duration:Infinity,video.currentTime+seconds));show()};
   back10?.addEventListener('click',e=>{e.stopPropagation();skip(-10)});
   forward10?.addEventListener('click',e=>{e.stopPropagation();skip(10)});
   const syncVolume=()=>{if(volume)volume.value=String(video.muted?0:video.volume);if(mute){mute.textContent=(video.muted||video.volume===0)?'🔇':video.volume<.5?'🔉':'🔊';mute.setAttribute('aria-label',video.muted||video.volume===0?'Unmute':'Mute')}};
@@ -1644,6 +1656,7 @@ function installUnifiedPlayerChrome(video){
 async function installAudioTrackSelector(video,token,{name='',mediaId=null,poster='',durationSeconds=0,selectedAudioIndex=null}={}){
   const select=$('#mediaAudioTracks');if(!video||!select||!token)return;
   let data=null;try{data=await api('/api/media/audio-tracks/'+encodeURIComponent(token))}catch{return}
+  if(!isCurrentPlaybackVideo(video))return;
   const tracks=Array.isArray(data?.tracks)?data.tracks:[];if(tracks.length<2)return;
   const languageName=code=>{try{return new Intl.DisplayNames([navigator.language||'en'],{type:'language'}).of(code)||code}catch{return code||'Unknown'}};
   select.innerHTML='';
@@ -1660,6 +1673,7 @@ async function installAudioTrackSelector(video,token,{name='',mediaId=null,poste
 async function installSubtitleSelector(video,token){
   const select=$('#mediaSubtitles'),delaySelect=$('#mediaSubtitleDelay'),overlay=$('#mediaSubtitleOverlay');if(!video||!select||!overlay||!token)return;
   let data=null;try{data=await api('/api/media/subtitles/'+encodeURIComponent(token))}catch{return}
+  if(!isCurrentPlaybackVideo(video))return;
   const tracks=Array.isArray(data?.tracks)?data.tracks:[];if(!tracks.length)return;
   select.innerHTML='<option value="off">CC Off</option>';
   const languageName=code=>{try{return new Intl.DisplayNames([navigator.language||'en'],{type:'language'}).of(code)||code}catch{return code||'Unknown'}};
@@ -1669,7 +1683,9 @@ async function installSubtitleSelector(video,token){
   const parseTime=v=>{const p=String(v).trim().replace(',','.').split(':').map(Number);if(p.some(Number.isNaN))return NaN;return p.length===3?p[0]*3600+p[1]*60+p[2]:p.length===2?p[0]*60+p[1]:p[0]};
   const parseVtt=text=>{const normalized=String(text||'').replace(/^\uFEFF/,'').replace(/\r/g,'');const blocks=normalized.split(/\n{2,}/),out=[];for(const block of blocks){const lines=block.split('\n').map(x=>x.trimEnd()).filter(Boolean);const ti=lines.findIndex(x=>x.includes('-->'));if(ti<0)continue;const m=lines[ti].match(/^\s*([^ ]+)\s+-->\s+([^ ]+)/);if(!m)continue;const a=parseTime(m[1]),b=parseTime(m[2]);if(!Number.isFinite(a)||!Number.isFinite(b)||b<=a)continue;const textLines=lines.slice(ti+1).map(x=>x.replace(/<[^>]+>/g,'').trim()).filter(Boolean);if(textLines.length)out.push({start:a,end:b,text:textLines.join('\n')})}return out.sort((a,b)=>a.start-b.start)};
   const render=()=>{if(activeIndex==='off'||!cues.length){overlay.hidden=true;overlay.textContent='';lastText='';return}const now=(Number(video.currentTime)||0)-subtitleDelay;const active=cues.filter(c=>now>=c.start&&now<c.end).map(c=>c.text).join('\n');if(active!==lastText){overlay.textContent=active;lastText=active}overlay.hidden=!active};
+  video._myOnlineTvDisposeSubtitles=()=>{aborter?.abort();clearTimeout(reloadTimer);activeIndex='off'};
   const load=async(idx,position=Number(video.currentTime)||0)=>{
+    if(!isCurrentPlaybackVideo(video))return;
     const t=byIndex.get(String(idx));if(!t)return;aborter?.abort();aborter=new AbortController();cues=[];lastText='';overlay.hidden=true;
     const st=$('#mediaPlaybackStatus');if(st)st.textContent='Loading subtitles…';
     // v41.3.0 Unified Media Timeline. Backend preserves source timestamps with -copyts.
@@ -1710,17 +1726,16 @@ function installNativeVodSeek(video){
   video._myOnlineTvSeekAbsolute=commit;
   seekBar.addEventListener('input',()=>{previewing=true;const target=Number(seekBar.value)||0,c=$('#mediaCurrentTime');if(c)c.textContent=formatMediaTime(target)});
   seekBar.addEventListener('change',()=>{previewing=false;commit(seekBar.value)});
-  const ready=()=>{const st=$('#mediaPlaybackStatus');if(st){st.textContent='Playing · native seek';st.className='livePlaybackStatus ready'};delete video.dataset.nativeSeekTarget;video.play().catch(()=>{})};
+  const ready=()=>{if(!isCurrentPlaybackVideo(video))return;const st=$('#mediaPlaybackStatus');if(st){st.textContent='Playing · native seek';st.className='livePlaybackStatus ready'};delete video.dataset.nativeSeekTarget;video.play().catch(()=>{})};
   video.addEventListener('seeked',ready);
   video.addEventListener('playing',()=>{if(video.dataset.nativeSeekTarget)ready()});
   const sync=()=>{const d=duration();if(d>0){seekBar.max=String(Math.floor(d));if(!previewing&&document.activeElement!==seekBar)seekBar.value=String(Math.min(Math.floor(video.currentTime||0),Math.floor(d)))}};
   video.addEventListener('loadedmetadata',sync);video.addEventListener('durationchange',sync);video.addEventListener('timeupdate',sync);sync();
 }
 
-async function tryDirectVodPlayback(token,name,mediaId,poster,requestedResume){
+async function tryDirectVodPlayback(token,name,mediaId,poster,requestedResume,video){
   let caps=null;try{caps=await api('/api/media/capabilities/'+encodeURIComponent(token))}catch{return false}
-  if(!caps?.direct||!caps?.directUrl)return false;
-  const video=$('#video');if(!video)return false;
+  if(!caps?.direct||!caps?.directUrl||!isCurrentPlaybackVideo(video))return false;
   const st=$('#mediaPlaybackStatus');if(st)st.textContent='Direct play · preparing timeline…';
   video.preload='auto';video.src=caps.directUrl;
   installMediaDurationDisplay(video,Number(caps.durationSeconds)||0);video.dataset.mediaDuration=String(Number(caps.durationSeconds)||0);installVodBufferMonitor(video);installNativeVodSeek(video);applyPendingResume(video,requestedResume);
@@ -1731,9 +1746,11 @@ async function tryDirectVodPlayback(token,name,mediaId,poster,requestedResume){
     let settled=false,metadata=false;
     const commit=()=>{if(settled)return;settled=true;cleanup();if(st){st.textContent='Direct play';st.className='livePlaybackStatus ready'}resolve(true)};
     const bad=()=>{if(settled)return;settled=true;cleanup();video.pause();video.removeAttribute('src');video.load();resolve(false)};
-    const onMeta=()=>{metadata=true;applyPendingResume(video,requestedResume);video.play().catch(bad)};
+    const onMeta=()=>{if(!isCurrentPlaybackVideo(video)){cancel();return}metadata=true;applyPendingResume(video,requestedResume);video.play().catch(bad)};
     const onPlaying=()=>{if(metadata)commit()};
-    const cleanup=()=>{clearTimeout(timer);video.removeEventListener('loadedmetadata',onMeta);video.removeEventListener('playing',onPlaying);video.removeEventListener('error',bad)};
+    const cleanup=()=>{clearTimeout(timer);delete video._myOnlineTvCancelDirect;video.removeEventListener('loadedmetadata',onMeta);video.removeEventListener('playing',onPlaying);video.removeEventListener('error',bad)};
+    const cancel=()=>{if(settled)return;settled=true;cleanup();resolve(false)};
+    video._myOnlineTvCancelDirect=cancel;
     const timer=setTimeout(()=>{if(video.readyState>=3&&!video.paused)commit();else bad()},5000);
     video.addEventListener('loadedmetadata',onMeta,{once:true});video.addEventListener('playing',onPlaying,{once:true});video.addEventListener('error',bad,{once:true});
     video.load();
@@ -1755,8 +1772,10 @@ async function playServerMedia(token,name,mediaId=null,forceTranscode=false,post
   destroyPlayer();
   const wrap=ensureMediaPlayerHost();
   wrap.innerHTML=unifiedPlayerMarkup(name,true);
-  installSubtitleSelector($('#video'),token);
-  installAudioTrackSelector($('#video'),token,{name,mediaId,poster,durationSeconds:knownDurationSeconds,selectedAudioIndex:audioStreamIndex});
+  const video=wrap.querySelector('#video'),generation=livePlaybackGeneration;
+  installUnifiedPlayerChrome(video);
+  installSubtitleSelector(video,token);
+  installAudioTrackSelector(video,token,{name,mediaId,poster,durationSeconds:knownDurationSeconds,selectedAudioIndex:audioStreamIndex});
   wrap.scrollIntoView({behavior:'smooth',block:'start'});
 
   const initialResume=Math.max(0,Number(startAtSeconds)||Number(pendingResumeSeconds)||0);
@@ -1765,8 +1784,9 @@ async function playServerMedia(token,name,mediaId=null,forceTranscode=false,post
   // v41.1.0: Direct Play is also the preferred resume path. Byte-range playback lets the
   // browser seek to the saved position without creating a new FFmpeg session.
   if(!forceTranscode){
-    try{if(await tryDirectVodPlayback(token,name,mediaId,poster,initialResume))return}catch(e){console.warn('Direct VOD fallback to compatibility HLS',e)}
+    try{if(await tryDirectVodPlayback(token,name,mediaId,poster,initialResume,video))return}catch(e){console.warn('Direct VOD fallback to compatibility HLS',e)}
   }
+  if(generation!==livePlaybackGeneration||!isCurrentPlaybackVideo(video))return;
 
   try{
     const seekStart=Math.max(0,Number(initialResume)||0);
@@ -1775,22 +1795,21 @@ async function playServerMedia(token,name,mediaId=null,forceTranscode=false,post
     if(seekStart>0)qs.set('startSeconds',String(seekStart));
     if(Number.isInteger(audioStreamIndex))qs.set('audioStreamIndex',String(audioStreamIndex));
     const info=await api('/api/media/start/'+encodeURIComponent(token)+(qs.size?'?'+qs.toString():''),{method:'POST'});
+    if(generation!==livePlaybackGeneration||!isCurrentPlaybackVideo(video)){releasePlaybackSession(info.sessionId);return}
     activeMediaSession=info.sessionId;
     activeLiveSession=info.sessionId;
 
     let state=null;
     const deadline=Date.now()+30000;
-    while(Date.now()<deadline){
+    while(Date.now()<deadline&&generation===livePlaybackGeneration){
       state=await api(vodStatusUrl(info.statusUrl||('/api/live/status/'+encodeURIComponent(info.sessionId)),VOD_STARTUP_SEGMENTS));
+      if(generation!==livePlaybackGeneration||!isCurrentPlaybackVideo(video))return;
       if(state.status==='ready')break;
       if(state.status==='failed')throw new Error(state.error||'FFmpeg could not prepare this video.');
       await new Promise(r=>setTimeout(r,500));
     }
+    if(generation!==livePlaybackGeneration||!isCurrentPlaybackVideo(video))return;
     if(!state||state.status!=='ready')throw new Error('Video startup timed out.');
-
-    const video=$('#video');
-    if(!video)return;
-    installUnifiedPlayerChrome(video);
     const playbackUrl=state.playbackUrl||info.playbackUrl;
     const mediaDurationSeconds=Math.max(0,Number(knownDurationSeconds)||0,Number(state.durationSeconds)||0,Number(info.durationSeconds)||0);
     installMediaDurationDisplay(video,mediaDurationSeconds);
@@ -1802,6 +1821,7 @@ async function playServerMedia(token,name,mediaId=null,forceTranscode=false,post
       seekBar.value=String(Math.floor(initialResume));
       let seekTimer=0;
       const requestInstantSeek=(target)=>{
+        if(!isCurrentPlaybackVideo(video))return;
         clearTimeout(seekTimer);
         const generation=++vodSeekGeneration;
         seekTimer=setTimeout(async()=>{
@@ -1822,12 +1842,14 @@ async function playServerMedia(token,name,mediaId=null,forceTranscode=false,post
           }catch{}
           savePlaybackPosition?.(true);
           const oldSession=activeMediaSession;
+          let replacementSession=null;
           if(st)st.textContent='Seeking…';
           try{
             // Prepare replacement in the background. Keep the current frame/session visible until ready.
             const q=new URLSearchParams({transcode:'true',startSeconds:String(target)});
             const replacement=await api('/api/media/start/'+encodeURIComponent(token)+'?'+q.toString(),{method:'POST'});
-            if(generation!==vodSeekGeneration){fetch('/api/live/session/'+encodeURIComponent(replacement.sessionId),{method:'DELETE',keepalive:true}).catch(()=>{});return}
+            replacementSession=replacement.sessionId;
+            if(generation!==vodSeekGeneration){releasePlaybackSession(replacementSession);return}
             let replacementState=null;
             const seekDeadline=Date.now()+SEEK_READY_TIMEOUT_MS;
             while(Date.now()<seekDeadline&&generation===vodSeekGeneration){
@@ -1836,7 +1858,7 @@ async function playServerMedia(token,name,mediaId=null,forceTranscode=false,post
               if(replacementState.status==='failed')throw new Error(replacementState.error||'Seek stream failed.');
               await new Promise(r=>setTimeout(r,50));
             }
-            if(generation!==vodSeekGeneration){fetch('/api/live/session/'+encodeURIComponent(replacement.sessionId),{method:'DELETE',keepalive:true}).catch(()=>{});return}
+            if(generation!==vodSeekGeneration){releasePlaybackSession(replacementSession);return}
             if(!replacementState||replacementState.status!=='ready')throw new Error('Seek timed out.');
             const nextUrl=replacementState.playbackUrl||replacement.playbackUrl;
             activeMediaSession=replacement.sessionId;activeLiveSession=replacement.sessionId;
@@ -1851,6 +1873,7 @@ async function playServerMedia(token,name,mediaId=null,forceTranscode=false,post
             if(hls){
               hls.stopLoad();
               const onSeekManifest=()=>{
+                if(generation!==vodSeekGeneration||!isCurrentPlaybackVideo(video))return;
                 try{video.currentTime=0}catch{}
                 hls.startLoad(0);
                 video.play().catch(()=>{});
@@ -1859,11 +1882,13 @@ async function playServerMedia(token,name,mediaId=null,forceTranscode=false,post
               hls.loadSource(nextUrl);
             }else{
               video.src=nextUrl;video.load();
-              video.addEventListener('loadedmetadata',()=>{try{video.currentTime=0}catch{};video.play().catch(()=>{})},{once:true});
+              video.addEventListener('loadedmetadata',()=>{if(generation!==vodSeekGeneration||!isCurrentPlaybackVideo(video))return;try{video.currentTime=0}catch{};video.play().catch(()=>{})},{once:true});
             }
             if(oldSession&&oldSession!==replacement.sessionId)fetch('/api/live/session/'+encodeURIComponent(oldSession),{method:'DELETE',keepalive:true}).catch(()=>{});
           }catch(e){
-            if(generation===vodSeekGeneration&&st){st.textContent='Seek failed · continuing current playback';st.className='livePlaybackStatus error'}
+            if(replacementSession&&activeMediaSession!==replacementSession)releasePlaybackSession(replacementSession);
+            if(generation!==vodSeekGeneration||!isCurrentPlaybackVideo(video))return;
+            if(st){st.textContent='Seek failed · continuing current playback';st.className='livePlaybackStatus error'}
             if(Math.abs(absoluteNow-target)>1)await video.play().catch(()=>{});
           }
         },SEEK_DEBOUNCE_MS);
@@ -1887,6 +1912,7 @@ async function playServerMedia(token,name,mediaId=null,forceTranscode=false,post
     };
 
     video.addEventListener('ended',()=>{
+      if(!isCurrentPlaybackVideo(video))return;
       if(mediaId)markMediaWatched(mediaId,true);
       const unified=nextUnifiedEpisode;
       const iptv=nextIptvEpisode;
@@ -1913,9 +1939,9 @@ async function playServerMedia(token,name,mediaId=null,forceTranscode=false,post
       hls=new Hls({enableWorker:true,lowLatencyMode:false,backBufferLength:60,maxBufferLength:60,maxMaxBufferLength:120,maxBufferSize:128*1000*1000,maxBufferHole:0.5,startFragPrefetch:true,fragLoadingTimeOut:20000,fragLoadingMaxRetry:12,fragLoadingRetryDelay:500,fragLoadingMaxRetryTimeout:8000,manifestLoadingTimeOut:10000,manifestLoadingMaxRetry:8,levelLoadingMaxRetry:8});
       hls.loadSource(playbackUrl);hls.attachMedia(video);
       installAdaptiveVodBuffer(video,hls);
-      hls.on(Hls.Events.MANIFEST_PARSED,()=>{installResumeTracking();video.play().catch(()=>{})});
+      hls.on(Hls.Events.MANIFEST_PARSED,()=>{if(isCurrentPlaybackVideo(video)){installResumeTracking();video.play().catch(()=>{})}});
       hls.on(Hls.Events.ERROR,async(_,d)=>{
-        if(!d.fatal)return;
+        if(!d.fatal||!isCurrentPlaybackVideo(video))return;
         console.warn('Media HLS fatal',d);
         savePlaybackPosition(true);
         if(d.type===Hls.ErrorTypes.NETWORK_ERROR){
@@ -1940,8 +1966,10 @@ async function playServerMedia(token,name,mediaId=null,forceTranscode=false,post
       await video.play().catch(()=>{});
     }else throw new Error('This browser does not support HLS playback.');
 
+    if(generation!==livePlaybackGeneration||!isCurrentPlaybackVideo(video))return;
     const st=$('#mediaPlaybackStatus');if(st){st.textContent=forceTranscode?'Playing · compatibility mode':'Playing';st.className='livePlaybackStatus ready'}
   }catch(e){
+    if(generation!==livePlaybackGeneration||!isCurrentPlaybackVideo(video))return;
     const st=$('#mediaPlaybackStatus');if(st){st.textContent=friendlyError(e);st.className='livePlaybackStatus error'}
   }
 }
@@ -1962,7 +1990,7 @@ function playMedia(url,name,mediaId=null){
     hls=new Hls({enableWorker:true,lowLatencyMode:false,backBufferLength:90,maxBufferLength:60,maxMaxBufferLength:120});
     hls.loadSource(url);hls.attachMedia(video);
     hls.on(Hls.Events.ERROR,(_,d)=>{
-      if(!d.fatal)return;
+      if(!d.fatal||!isCurrentPlaybackVideo(video))return;
       savePlaybackPosition(true);
       if(d.type===Hls.ErrorTypes.NETWORK_ERROR){try{hls.startLoad(-1);return}catch{}}
       if(d.type===Hls.ErrorTypes.MEDIA_ERROR){try{hls.recoverMediaError();return}catch{}}
@@ -1972,12 +2000,65 @@ function playMedia(url,name,mediaId=null){
   else video.src=url;
   wrap.scrollIntoView({behavior:'smooth',block:'start'});
 }
+// Stop is different from Pause: release the browser resource and server session,
+// invalidate pending starts/seeks and preserve Continue Watching before unloading.
+function isCurrentPlaybackVideo(video){
+  return !!video&&video.isConnected&&video.dataset.playbackStopped!=='1';
+}
+function releasePlaybackSession(id){
+  if(id)fetch('/api/live/session/'+encodeURIComponent(id),{method:'DELETE',keepalive:true}).catch(()=>{});
+}
+function installStopMediaSession(){
+  if(!('mediaSession' in navigator))return;
+  try{navigator.mediaSession.setActionHandler('stop',stopCurrentPlayback)}catch{}
+}
 function destroyPlayer(){
-  ++livePlaybackGeneration;stopLiveReliability();liveUserPaused=false;
+  ++livePlaybackGeneration;++vodSeekGeneration;
+  stopLiveReliability();liveUserPaused=true;
+  const video=$('#video');
+  if(video&&video.dataset.playbackStopped!=='1'){
+    // Save before HLS detaches or load() resets the absolute timeline.
+    video._myOnlineTvSavePosition?.(true);
+    video.dataset.playbackStopped='1';
+    video.dataset.userPaused='1';
+    video._myOnlineTvCancelDirect?.();
+    video._myOnlineTvDisposeSubtitles?.();
+    playbackReliabilitySessions.get(video)?.dispose();
+    video.pause();
+  }
   if(hls){try{hls.destroy()}catch{}hls=null}
-  if(activeLiveSession){
-    const id=activeLiveSession;activeLiveSession=null;activeMediaSession=null;
-    fetch('/api/live/session/'+encodeURIComponent(id),{method:'DELETE',keepalive:true}).catch(()=>{});
+  if(activeLiveSession)releasePlaybackSession(activeLiveSession);
+  if(activeMediaSession&&activeMediaSession!==activeLiveSession)releasePlaybackSession(activeMediaSession);
+  activeLiveSession=null;activeMediaSession=null;
+  if(video){video.removeAttribute('src');video.load()}
+}
+function stopCurrentPlayback(){
+  const video=$('#video'),card=video?.closest('.playerCard');
+  if(!isCurrentPlaybackVideo(video)||!card)return;
+  const live=card.classList.contains('livePlayer'),wrap=card.parentElement;
+  const channel=live?liveCurrentChannel:null;
+  if(document.fullscreenElement&&(card.contains(document.fullscreenElement)||document.fullscreenElement===card))
+    document.exitFullscreen?.().catch(()=>{});
+  destroyPlayer();
+  nextUnifiedEpisode=null;nextIptvEpisode=null;pendingResumeSeconds=0;
+  document.querySelector('#tvPlaybackOverlay')?.remove();
+  if(live){
+    liveCurrentChannel=null;
+    wrap.innerHTML='<div class="liveEmptyState"><div class="liveEmptyIcon" aria-hidden="true">■</div><h2 role="status">Playback stopped</h2><p>Choose a channel to continue watching.</p></div>';
+    if(channel){
+      const replay=document.createElement('button');
+      replay.type='button';replay.className='btn';replay.textContent='▶ Play channel again';
+      replay.onclick=()=>playLive(channel.key,channel.name);
+      wrap.firstElementChild.append(replay);
+      replay.focus({preventScroll:true});
+    }
+  }else{
+    if(wrap.classList.contains('mediaPlaybackSurface'))wrap.remove();else card.remove();
+    document.documentElement.classList.remove('mediaPlaybackActive');
+    const target=playbackReturnFocus?.isConnected&&playbackReturnFocus.getClientRects().length?playbackReturnFocus:
+      [...content.querySelectorAll('button:not([disabled]),a[href],input,[tabindex="0"]')].find(el=>el.getClientRects().length&&!el.closest('[hidden],.hidden'));
+    (target||document.querySelector('nav [aria-current="page"]'))?.focus({preventScroll:true});
+    playbackReturnFocus=null;
   }
 }
 
@@ -3465,7 +3546,8 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('keydown',e=>{
   if(e.defaultPrevented)return;
   const v=$('#video');
-  if(!v)return;
+  if(!isCurrentPlaybackVideo(v))return;
+  if(e.key==='MediaStop'){e.preventDefault();stopCurrentPlayback();return}
   if(e.key===' '&&document.activeElement?.matches('button,a,input,select,textarea,[contenteditable=true]'))return;
 
   if(e.key==='MediaPlayPause'||e.key===' '){
@@ -4232,7 +4314,7 @@ function attachPlayerRecovery(video){
  if(!video||video.dataset.recoveryAttached)return; video.dataset.recoveryAttached='1';
  let retries=0;
  video.addEventListener('stalled',()=>{
-   if(retries++<2&&video.currentTime>0){
+   if(isCurrentPlaybackVideo(video)&&video.dataset.userPaused!=='1'&&retries++<2&&video.currentTime>0){
      const pos=video.currentTime; video.load();
      try{video.currentTime=pos}catch{}
      video.play().catch(()=>{});
@@ -5040,7 +5122,7 @@ window.MyOnlineLiveExperience={
   armRecovery(video){
     clearTimeout(this.recoveryTimer);
     this.recoveryTimer=setTimeout(()=>{
-      if(!video||video.paused||video.ended||!liveCurrentChannel)return;
+      if(!isCurrentPlaybackVideo(video)||video.paused||video.ended||!liveCurrentChannel)return;
       if(this.recoveryAttempts>=1){liveStatus('Stream stalled — press Enter to retry','error');return}
       this.recoveryAttempts++;
       liveStatus('Stream stalled — recovering…','loading');
@@ -5221,9 +5303,10 @@ window.MyOnlineTvProduct={
     if(h){h.remove();return}
     const video=document.querySelector('video');if(!video)return;
     h=document.createElement('div');h.id='tvPlaybackOverlay';h.className='tvPlaybackOverlay';
-    h.innerHTML=`<div class=tvPlaybackActions><button data-tv-action=play>${video.paused?'▶ Play':'Ⅱ Pause'}</button><button data-tv-action=live>▣ Live TV</button><button data-tv-action=guide>▤ Guide</button><button data-tv-action=home>⌂ Home</button></div>`;
+    h.innerHTML=`<div class=tvPlaybackActions><button data-tv-action=play>${video.paused?'▶ Play':'Ⅱ Pause'}</button><button data-tv-action=stop>■ Stop</button><button data-tv-action=live>▣ Live TV</button><button data-tv-action=guide>▤ Guide</button><button data-tv-action=home>⌂ Home</button></div>`;
     document.body.appendChild(h);
     h.querySelector('[data-tv-action=play]').onclick=()=>{video.paused?video.play().catch(()=>{}):video.pause();h.remove()};
+    h.querySelector('[data-tv-action=stop]').onclick=stopCurrentPlayback;
     h.querySelector('[data-tv-action=live]').onclick=()=>{h.remove();show('live')};
     h.querySelector('[data-tv-action=guide]').onclick=()=>{h.remove();show('guide')};
     h.querySelector('[data-tv-action=home]').onclick=()=>{h.remove();show('home')};

@@ -28,6 +28,13 @@ const server = http.createServer(async (req, res) => {
     const channels=Array.from({length:30},(_,i)=>({id:String(i),key:'c'+i,name:'Channel '+i,group:'News',epgId:'epg'+i}));
     const epg=channels.flatMap(c=>[{channel:c.id,title:'Current programme',start:new Date(now-1800000),stop:new Date(now+1800000)},{channel:c.id,title:'Next programme',start:new Date(now+1800000),stop:new Date(now+3600000)}]);
     let continueItems=[{id:'iptv-movie:p:1',title:'Ångström',positionSeconds:90,durationSeconds:500}];
+    let playbackCounter=0,heldStart=null;
+    const releasedSessions=[];
+    function holdPlaybackStart(){
+      let release,seen;
+      const gate={ready:new Promise(r=>{release=r}),arrived:new Promise(r=>{seen=r}),release:()=>release(),seen:id=>seen(id)};
+      heldStart=gate;return gate;
+    }
     const apiRoutes=async route=>{
       const url=new URL(route.request().url());
       if(url.hostname!=='127.0.0.1'){await route.fulfill({body:'',status:200});return;}
@@ -37,6 +44,16 @@ const server = http.createServer(async (req, res) => {
       else if(p==='/api/youtube/resolve'){
         if(!bridgeAvailable){await route.fulfill({status:502,contentType:'application/json',body:JSON.stringify({error:'Optional bridge not available'})});return;}
         body={stream:'https://example.invalid/mock-clip.mp4'};
+      }
+      else if(p.startsWith('/api/live/start/')||p.startsWith('/api/media/start/')){
+        const sessionId='mock-stop-'+(++playbackCounter);
+        const gate=heldStart;
+        if(gate){heldStart=null;gate.seen(sessionId);await gate.ready;}
+        body={sessionId,statusUrl:'/api/live/status/'+sessionId,playbackUrl:'/mock-stream.m3u8'};
+      }
+      else if(p.startsWith('/api/live/status/'))body={status:'ready',playbackUrl:'/mock-stream.m3u8',durationSeconds:600};
+      else if(p.startsWith('/api/live/session/')&&route.request().method()==='DELETE'){
+        releasedSessions.push(decodeURIComponent(p.slice('/api/live/session/'.length)));body={};
       }
       else if(p==='/api/providers')body=[{id:'p',name:'Test source',type:'xtream'},{id:'p2',name:'Second source',type:'xtream'}];
       else if(p.startsWith('/api/channel-preferences/'))body={hiddenGroups:[],hiddenChannels:[],aliases:{}};
@@ -197,6 +214,36 @@ const server = http.createServer(async (req, res) => {
     await page.locator('.mobile371Sheet header button').click();
     await page.setViewportSize({width:390,height:844});
     console.log('PASS live favourites, miniplayer and rotation');
+    // Stop while a server request is outstanding: a late response must be
+    // released rather than creating a new player or triggering recovery.
+    await page.evaluate(()=>show('live'));
+    for(const mode of ['live','vod']){
+      const gate=holdPlaybackStart();
+      await page.evaluate(mode=>{
+        window.pendingStopTest=mode==='live'?playLive('c1','Channel 1'):playServerMedia('stop-fixture','Movie fixture','stop-fixture',true);
+      },mode);
+      const sessionId=await gate.arrived;
+      const stop=page.locator(mode==='live'?'#liveStop':'#mediaStop');
+      await stop.waitFor({state:'visible'});
+      assert.equal(await stop.getAttribute('aria-label'),'Stop playback');
+      await stop.tap();
+      assert.equal(await page.locator('#video').count(),0);
+      gate.release();
+      await page.evaluate(()=>window.pendingStopTest);
+      await page.waitForFunction(()=>activeLiveSession===null&&activeMediaSession===null);
+      for(let i=0;i<40&&!releasedSessions.includes(sessionId);i++)await new Promise(r=>setTimeout(r,25));
+      assert.ok(releasedSessions.includes(sessionId),'Late '+mode+' session is released');
+      assert.equal(await page.locator('#video').count(),0,'Stopped '+mode+' cannot restart');
+    }
+    await page.evaluate(()=>playLive('c1','Channel 1'));
+    const activeId=await page.evaluate(()=>activeLiveSession);
+    assert.ok(activeId);
+    await page.locator('#liveStop').tap();
+    await page.getByRole('heading',{name:'Playback stopped'}).waitFor();
+    for(let i=0;i<40&&!releasedSessions.includes(activeId);i++)await new Promise(r=>setTimeout(r,25));
+    assert.ok(releasedSessions.includes(activeId),'Active live session is released');
+    assert.equal(await page.locator('#video').count(),0);
+    console.log('PASS Stop playback releases live/VOD sessions, including late arrivals');
 
     await page.evaluate(()=>openMobileCollection('continue'));
     assert.match(await page.locator('#collectionItems').innerText(),/Ångström/);
@@ -260,6 +307,25 @@ const server = http.createServer(async (req, res) => {
       }),'Home controls fit inside the content area on '+device.name);
       const name=device.name+'-'+device.width+'x'+device.height;
       if(screenshotDir)await devicePage.screenshot({path:path.join(screenshotDir,name+'-home.png')});
+      // Direct playback Stop is visible on each device and preserves resume
+      // before unloading. All requests are fixtures; no real media is loaded.
+      await devicePage.evaluate(()=>{
+        playMedia('data:video/mp4;base64,AAAA','Stop fixture','stop-test');
+        const video=$('#video');
+        Object.defineProperty(video,'currentTime',{configurable:true,get:()=>73});
+      });
+      const stop=devicePage.locator('#mediaStop');
+      await stop.waitFor({state:'visible'});
+      const rect=await stop.boundingBox();
+      assert.ok(rect.width>=(device.touch?44:38)&&rect.height>=(device.touch?44:38),'Stop touch/remote target size on '+name);
+      assert.ok(await stop.evaluate(el=>{const r=el.getBoundingClientRect(),c=el.closest('.mediaPlayerChrome').getBoundingClientRect();return r.left>=c.left-1&&r.right<=c.right+1}),'Stop fits inside player controls on '+name);
+      const saved=devicePage.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname==='/api/continue'&&r.postDataJSON().id==='stop-test'&&r.postDataJSON().positionSeconds===73);
+      if(device.name==='tv'){await stop.focus();await devicePage.keyboard.press('Enter')}
+      else if(device.touch)await stop.tap();
+      else await stop.click();
+      await saved;
+      assert.equal(await devicePage.locator('#video').count(),0);
+      assert.equal(await devicePage.locator('html').evaluate(el=>el.classList.contains('mediaPlaybackActive')),false);
       await devicePage.evaluate(()=>show('live'));
       await devicePage.waitForSelector('#chan [data-live-index]');
       assert.equal(await devicePage.locator('#chan').isVisible(),true,'Live channel list remains visible on '+name);

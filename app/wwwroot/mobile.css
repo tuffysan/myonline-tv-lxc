@@ -312,3 +312,9 @@ html.isMobile .mobile371PlayerStage:not(.hasLiveVideo) #liveDetails{display:none
   html.isTablet:not(.isTV) .liveStage:has(.liveEmptyState) #liveDetails{display:none!important}
   html.isTablet:not(.isTV) .tvLiveShell .liveHelp{display:none}
 }
+
+/* Stop remains a distinct, reachable control on touch and ten-foot layouts. */
+.unifiedVideoPlayer .playbackStopButton{font-size:1.05rem;flex:none}
+html.isTablet .unifiedVideoPlayer .playbackStopButton{width:44px;height:44px}
+html.isMobile .premiumLiveControls .playbackStopButton,html.isTablet .premiumLiveControls .playbackStopButton{min-height:44px}
+.playbackStopButton:focus-visible{outline:2px solid #82ddff;outline-offset:3px}
