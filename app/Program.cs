@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using System.Globalization;
 using System.IO.Compression;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -286,6 +287,8 @@ var downloadsStateFile = Path.Combine(dataDir, "downloads-state.json");
 var liveSessions = new ConcurrentDictionary<string, LiveSession>();
 var recordingProcesses = new ConcurrentDictionary<string, Process>();
 var channelCache = new ConcurrentDictionary<string, ChannelCacheEntry>();
+var epgCache = new ConcurrentDictionary<string, EpgCacheEntry>();
+var epgLocks = new ConcurrentDictionary<string, SemaphoreSlim>();
 var vodCategoryCache = new ConcurrentDictionary<string, TimedJsonCache>();
 var vodItemCache = new ConcurrentDictionary<string, TimedJsonCache>();
 var seriesCategoryCache = new ConcurrentDictionary<string, TimedJsonCache>();
@@ -1881,6 +1884,7 @@ app.MapPost("/api/providers", (ProviderInput input, HttpContext ctx) =>
     if (idx >= 0) list[idx] = stored; else list.Add(stored);
     Save(providersFile, list);
     channelCache.TryRemove(id, out _);
+    epgCache.TryRemove(id, out _);
     foreach (var key in vodItemCache.Keys.Where(k => k.StartsWith(id + ":", StringComparison.Ordinal))) vodItemCache.TryRemove(key, out _);
     foreach (var key in seriesItemCache.Keys.Where(k => k.StartsWith(id + ":", StringComparison.Ordinal))) seriesItemCache.TryRemove(key, out _);
     vodCategoryCache.TryRemove(id, out _); seriesCategoryCache.TryRemove(id, out _);
@@ -1899,6 +1903,7 @@ app.MapDelete("/api/providers/{id}", (string id, HttpContext ctx) =>
     {
         Save(providersFile, list);
         channelCache.TryRemove(id, out _);
+        epgCache.TryRemove(id, out _);
     }
     return changed ? Results.NoContent() : Results.NotFound();
 }).RequireAuthorization();
@@ -2017,7 +2022,7 @@ app.MapGet("/api/providers/{providerId}/test", async (string providerId, HttpCon
     }
 }).RequireAuthorization();
 
-app.MapGet("/api/epg/{providerId}", async (string providerId, int? hours, DateTimeOffset? start) =>
+app.MapGet("/api/epg/{providerId}", async (string providerId, int? hours, DateTimeOffset? start, bool refresh = false) =>
 {
     var p = LoadProviders().FirstOrDefault(x => x.Id == providerId);
     if (p is null) return Results.NotFound();
@@ -2025,34 +2030,42 @@ app.MapGet("/api/epg/{providerId}", async (string providerId, int? hours, DateTi
     var epgUrl = c.EpgUrl;
     if (string.IsNullOrWhiteSpace(epgUrl) && p.Type == "xtream")
         epgUrl = BuildXtreamXmlTvUrl(c);
-    if (string.IsNullOrWhiteSpace(epgUrl)) return Results.Ok(Array.Empty<object>());
+    if (string.IsNullOrWhiteSpace(epgUrl)) return Results.Ok(Array.Empty<EpgProgramme>());
 
     try
     {
-        var xml = await ProviderTextWithRetry(epgUrl, "application/xml,text/xml,text/plain,*/*", TimeSpan.FromSeconds(60), "epg-xmltv");
-        var doc = XDocument.Parse(xml);
         var anchorTime = start ?? DateTimeOffset.Now;
-        var span = Math.Clamp(hours ?? 6, 2, 24);
         var startWindow = anchorTime.AddMinutes(-30);
-        var endWindow = anchorTime.AddHours(span);
-        var programs = doc.Descendants("programme").Select(x => new
+        var endWindow = anchorTime.AddHours(Math.Clamp(hours ?? 6, 2, 24));
+        var feed = await GetCachedEpg(p, epgUrl, startWindow, endWindow, refresh);
+        // Keep the XMLTV identifier intact. The optional alias is added only
+        // when the provider's channel name matches one unique XMLTV display name.
+        var programs = feed.Programmes.Where(x => x.Stop > startWindow && x.Start < endWindow).ToList();
+        if (channelCache.TryGetValue(providerId, out var cached))
         {
-            channel = (string?)x.Attribute("channel") ?? "",
-            start = ParseXmlTvDate((string?)x.Attribute("start")),
-            stop = ParseXmlTvDate((string?)x.Attribute("stop")),
-            title = (string?)x.Element("title") ?? "",
-            desc = (string?)x.Element("desc") ?? "",
-            category = (string?)x.Element("category") ?? ""
-        })
-        .Where(x => x.stop >= startWindow && x.start <= endWindow)
-        .OrderBy(x => x.channel).ThenBy(x => x.start)
-        .Take(30000);
-        return Results.Ok(programs);
+            var byId = programs.GroupBy(x => x.Channel, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase);
+            var known = new HashSet<string>(byId.Keys, StringComparer.OrdinalIgnoreCase);
+            foreach (var ch in cached.Channels)
+            {
+                var id = ch.Id.Trim();
+                if (id.Length == 0 || known.Contains(id)) continue;
+                if (feed.DisplayIds.TryGetValue(NormalizeEpgName(ch.Name), out var matches) && matches.Length == 1 &&
+                    byId.TryGetValue(matches[0], out var mapped))
+                {
+                    programs.AddRange(mapped.Select(x => x with { Channel = id }));
+                    known.Add(id);
+                }
+            }
+        }
+        // Do not truncate at 30,000 in alphabetical channel order; doing so
+        // removed schedules from channels later in large XMLTV feeds.
+        return Results.Ok(programs.OrderBy(x => x.Channel, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Start));
     }
     catch (Exception ex)
     {
-        app.Logger.LogWarning(ex, "Xtream catalogue request failed.");
-        return Results.Problem(detail: SafeProviderError(ex), statusCode: StatusCodes.Status502BadGateway);
+        app.Logger.LogWarning("EPG could not be loaded for provider {ProviderId}: {Error}", p.Id, SafeProviderError(ex));
+        return Results.Problem(title: "Programme guide unavailable", detail: SafeProviderError(ex), statusCode: StatusCodes.Status502BadGateway);
     }
 }).RequireAuthorization();
 
@@ -5556,21 +5569,81 @@ static string? Attr(string line, string name)
     return m.Success ? m.Groups[1].Value : null;
 }
 
+// One cache per provider connection; changing the provider invalidates its data.
+// Retain a bounded time horizon rather than the provider's entire XMLTV history.
+async Task<EpgCacheEntry> GetCachedEpg(ProviderStored p, string url, DateTimeOffset start, DateTimeOffset end, bool refresh)
+{
+    var gate = epgLocks.GetOrAdd(p.Id, _ => new SemaphoreSlim(1, 1));
+    await gate.WaitAsync();
+    try
+    {
+        var now = DateTimeOffset.UtcNow;
+        epgCache.TryGetValue(p.Id, out var cached);
+        bool covers = cached is not null && cached.ConnectionStamp == p.EncryptedConnection &&
+            cached.WindowStart <= start && cached.WindowEnd >= end;
+        if (covers && cached is not null && now - cached.Loaded < TimeSpan.FromHours(6) && now - cached.LastAttempt < (refresh ? TimeSpan.FromSeconds(15) : TimeSpan.FromMinutes(10)))
+            return cached;
+        try
+        {
+            var xml = await ProviderTextWithRetry(url, "application/xml,text/xml,text/plain,*/*", TimeSpan.FromSeconds(50), "epg-xmltv", maxAttempts: 1);
+            // XMLTV without a timezone is UTC. Parse independent programme rows,
+            // so one malformed date cannot take down the whole guide.
+            var timeStart = start < now.AddHours(-12) ? start : now.AddHours(-12);
+            var timeEnd = end > now.AddDays(2) ? end : now.AddDays(2);
+            var doc = XDocument.Parse(xml);
+            if (doc.Root?.Name.LocalName != "tv") throw new InvalidDataException("Provider response is not an XMLTV guide.");
+            var names = doc.Root.Elements().Where(x => x.Name.LocalName == "channel")
+                .SelectMany(x => x.Elements().Where(n => n.Name.LocalName == "display-name")
+                    .Select(n => (Name: NormalizeEpgName(n.Value), Id: ((string?)x.Attribute("id") ?? "").Trim())))
+                .Where(x => x.Name.Length > 0 && x.Id.Length > 0)
+                .GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), StringComparer.OrdinalIgnoreCase);
+            var rows = new List<EpgProgramme>();
+            foreach (var x in doc.Root.Elements().Where(x => x.Name.LocalName == "programme"))
+            {
+                var channel = ((string?)x.Attribute("channel") ?? "").Trim();
+                var a = ParseXmlTvDate((string?)x.Attribute("start"));
+                var b = ParseXmlTvDate((string?)x.Attribute("stop"));
+                if (channel.Length == 0 || a == DateTimeOffset.MinValue || b <= a || b <= timeStart || a >= timeEnd) continue;
+                string Get(string name) => x.Elements().FirstOrDefault(n => n.Name.LocalName == name)?.Value ?? "";
+                rows.Add(new EpgProgramme(channel, a, b, Get("title"), Get("desc"), Get("category")));
+            }
+            var completed = DateTimeOffset.UtcNow;
+            var fresh = new EpgCacheEntry(p.EncryptedConnection, completed, completed, timeStart, timeEnd, rows, names);
+            epgCache[p.Id] = fresh;
+            return fresh;
+        }
+        catch when (covers && cached is not null && DateTimeOffset.UtcNow - cached.Loaded < TimeSpan.FromHours(6))
+        {
+            // Only reuse a recent successful feed for the same provider and time window.
+            var stale = cached with { LastAttempt = DateTimeOffset.UtcNow };
+            epgCache[p.Id] = stale;
+            app.Logger.LogWarning("EPG refresh failed for provider {ProviderId}; using cached schedule.", p.Id);
+            return stale;
+        }
+    }
+    finally { gate.Release(); }
+}
+
+static string NormalizeEpgName(string? value) => Regex.Replace((value ?? "").Trim(), @"\s+", " ");
+
 static DateTimeOffset ParseXmlTvDate(string? value)
 {
     if (string.IsNullOrWhiteSpace(value)) return DateTimeOffset.MinValue;
-    value = value.Trim();
-    var m = Regex.Match(value, "^(\\d{14})(?:\\s*([+-]\\d{4}))?");
-    if (!m.Success) return DateTimeOffset.MinValue;
-    var dt = DateTime.ParseExact(m.Groups[1].Value, "yyyyMMddHHmmss", null);
-    if (m.Groups[2].Success)
+    var m = Regex.Match(value.Trim(), @"^(\d{14})(?:\s*([+-]\d{2}:?\d{2}|Z))?$", RegexOptions.IgnoreCase);
+    if (!m.Success || !DateTime.TryParseExact(m.Groups[1].Value, "yyyyMMddHHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
+        return DateTimeOffset.MinValue;
+    var zone = m.Groups[2].Value.Replace(":", "");
+    try
     {
-        var tz = m.Groups[2].Value;
-        var sign = tz[0] == '-' ? -1 : 1;
-        var off = new TimeSpan(sign * int.Parse(tz.Substring(1, 2)), sign * int.Parse(tz.Substring(3, 2)), 0);
-        return new DateTimeOffset(dt, off);
+        if (zone.Length == 0 || zone.Equals("Z", StringComparison.OrdinalIgnoreCase)) return new DateTimeOffset(dt, TimeSpan.Zero);
+        var sign = zone[0] == '-' ? -1 : 1;
+        var hour = int.Parse(zone.Substring(1, 2), CultureInfo.InvariantCulture);
+        var minute = int.Parse(zone.Substring(3, 2), CultureInfo.InvariantCulture);
+        if (minute >= 60 || hour > 14 || (hour == 14 && minute != 0)) return DateTimeOffset.MinValue;
+        return new DateTimeOffset(dt, new TimeSpan(sign * hour, sign * minute, 0));
     }
-    return new DateTimeOffset(dt);
+    catch (ArgumentException) { return DateTimeOffset.MinValue; }
 }
 
 static bool EncryptedHls(string manifest) =>
@@ -5747,6 +5820,8 @@ record LegacyProvider(string? Id, string? Name, string? Type, string? PlaylistUr
 record Channel(string Id, string Name, string Group, string Logo, string Url, string Number);
 record ProviderProbe(bool Ok, int? StatusCode, string Message, string ContentType, long LatencyMs, string Host);
 record LiveChannel(string Key, string Id, string Name, string Group, string Number, string LogoUrl, string SourceUrl);
+record EpgProgramme(string Channel, DateTimeOffset Start, DateTimeOffset Stop, string Title, string Desc, string Category);
+record EpgCacheEntry(string ConnectionStamp, DateTimeOffset Loaded, DateTimeOffset LastAttempt, DateTimeOffset WindowStart, DateTimeOffset WindowEnd, List<EpgProgramme> Programmes, Dictionary<string,string[]> DisplayIds);
 record ChannelCacheEntry(List<LiveChannel> Channels, DateTimeOffset Loaded);
 record ContinueItem(string Id, string Title, string Url = "", double PositionSeconds = 0, DateTimeOffset Updated = default, string? Poster = null, double? DurationSeconds = null);
 record ContinuePosterUpdate(string? Poster);

@@ -84,6 +84,7 @@ renderGuide=function(start,hours){
   $('.guideHeader').insertAdjacentHTML('beforeend',mobileGuideControls());
   if(mobileGuideLayout==='timeline')return;
   $('#guideNow').hidden=true;
+  $('#guideTimelineTools').remove();$('#guideTimelineMore').remove();
   const timeline=$('.timelineWrap'),list=document.createElement('div');list.className='mobileGuideList';
   const filter=document.createElement('div');filter.className='guideListFilter';
   filter.innerHTML='<label for="guideChannelSearch">Find a channel</label><input id="guideChannelSearch" type="search" placeholder="Search channels"><span class="muted" role="status" id="guideListCount"></span>';
@@ -91,15 +92,14 @@ renderGuide=function(start,hours){
   const more=document.createElement('button');more.className='btn guideLoadMore';more.textContent='Show more channels';
   list.append(filter,entries,more);timeline.replaceWith(list);
   const reference=guideWindow==='now'?Date.now():start.getTime(),end=start.getTime()+hours*3600000;
-  const byChannel=new Map();
-  for(const p of epg){const id=String(p.channel);if(!byChannel.has(id))byChannel.set(id,[]);byChannel.get(id).push(p)}
-  const eligible=channels.filter(c=>!isChannelHidden(c));let limit=50;
+  const eligible=guideChannels();let limit=50;
   function paint(){
     const q=filter.querySelector('input').value.trim().toLowerCase();
     const matching=eligible.filter(c=>!q||channelName(c).toLowerCase().includes(q));
+    if(!entries.isConnected)return;
     entries.replaceChildren();
     for(const c of matching.slice(0,limit)){
-      const programs=[...new Set([...(byChannel.get(String(c.id))||[]),...(byChannel.get(String(c.epgId))||[])])]
+      const programs=programmesForChannel(c)
         .filter(p=>new Date(p.stop).getTime()>reference&&new Date(p.start).getTime()<end).sort((a,b)=>new Date(a.start)-new Date(b.start));
       const card=document.createElement('section');card.className='card';
       const heading=document.createElement('button');heading.className='btn guideLiveChannel';heading.textContent=channelName(c)+' · Live';heading.onclick=()=>playLive(c.key,c.name);card.append(heading);
@@ -109,7 +109,7 @@ renderGuide=function(start,hours){
         button.textContent=`${guideWindow==='now'?(i===0&&active?'Now · ':'Next · '):''}${liveProgramTimes(p)} — ${p.title}`;
         button.onclick=()=>showGuideProgramActions(c.key,channelName(c),JSON.stringify(p));card.append(button);
       });
-      if(!programs.length){const empty=document.createElement('p');empty.textContent='No programme information available.';card.append(empty)}
+      if(!programs.length){const empty=document.createElement('p');empty.textContent=guideEmptyProgramme();card.append(empty)}
       entries.append(card);
     }
     if(!matching.length)entries.textContent=q?'No channels match your search.':'No visible channels. Choose another source.';
@@ -118,7 +118,7 @@ renderGuide=function(start,hours){
   }
   filter.querySelector('input').oninput=()=>{limit=50;paint()};
   more.onclick=()=>{limit+=50;paint()};
-  paint();
+  guidePaintProgrammes=paint;paint();
 };
 
 function mobileLiveQuickFilter(value){

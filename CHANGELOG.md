@@ -1,3 +1,10 @@
+## Unreleased — EPG guide reliability
+
+- Keep all visible Live TV channels in channel order, including channels without matching programme data; add searchable, incremental timeline rows and preserve the mobile programme list.
+- Load channels before the EPG feed, show loading and failure states without hiding channels, and remove automatic focus jumps and nested vertical timeline scrolling.
+- Cache provider XMLTV data, preserve full requested schedules instead of truncating at 30,000, tolerate invalid programme dates, and match case-insensitive identifiers or a unique exact display name.
+- Add browser and API regression coverage for missing EPG, alternate identifiers, feed failures, large XMLTV feeds and responsive Guide scrolling.
+
 ## v41.3.3 — Channel and content management
 
 - Make Live TV group/channel and movie/series visibility management responsive, searchable and scoped to the current selection; show effective channel visibility, save progress and errors, and preserve unrelated hidden selections and aliases.
