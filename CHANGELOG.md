@@ -1,4 +1,4 @@
-## Unreleased — EPG guide reliability
+## v41.3.4 — EPG guide reliability
 
 - Keep all visible Live TV channels in channel order, including channels without matching programme data; add searchable, incremental timeline rows and preserve the mobile programme list.
 - Load channels before the EPG feed, show loading and failure states without hiding channels, and remove automatic focus jumps and nested vertical timeline scrolling.
