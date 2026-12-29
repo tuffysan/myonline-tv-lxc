@@ -23,7 +23,7 @@ const server = http.createServer(async (req, res) => {
     const screenshotDir=process.env.MOBILE_DEVICE_SCREENSHOTS;
     if(screenshotDir)await fs.mkdir(screenshotDir,{recursive:true});
     const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});
-    let failCatalogue=false,searchFixture=false,bridgeAvailable=false;
+    let failCatalogue=false,searchFixture=false,bridgeAvailable=false,guideFixture=false,failEpg=false;
     const now=Date.now();
     const channels=Array.from({length:30},(_,i)=>({id:String(i),key:'c'+i,name:'Channel '+i,group:'News',epgId:'epg'+i}));
     const epg=channels.flatMap(c=>[{channel:c.id,title:'Current programme',start:new Date(now-1800000),stop:new Date(now+1800000)},{channel:c.id,title:'Next programme',start:new Date(now+1800000),stop:new Date(now+3600000)}]);
@@ -78,7 +78,7 @@ const server = http.createServer(async (req, res) => {
         body=cataloguePrefsFixture;
       }
       else if(p.startsWith('/api/channels/'))body=channels;
-      else if(p.startsWith('/api/epg/'))body=epg;
+      else if(p.startsWith('/api/epg/')){if(failEpg){await route.fulfill({status:502,body:'Test EPG unavailable'});return;}body=guideFixture?epg.filter(x=>!['0','1'].includes(x.channel)).map(x=>x.channel==='2'?{...x,channel:' EPG2 '}:x):epg;}
       else if(p==='/api/continue'&&route.request().method()==='DELETE')continueItems=[];
       else if(p==='/api/continue')body=continueItems;
       else if(p.startsWith('/api/continue/')&&route.request().method()==='DELETE')continueItems=continueItems.filter(x=>x.id!==decodeURIComponent(p.slice('/api/continue/'.length)));
@@ -189,8 +189,12 @@ const server = http.createServer(async (req, res) => {
     searchFixture=false;
     console.log('PASS search -> series -> episode history');
 
+    guideFixture=true;
     await page.evaluate(()=>show('guide'));
     assert.equal(await page.locator('.mobileGuideList .card').count(),30);
+    assert.match(await page.locator('.mobileGuideList .card').first().innerText(),/Channel 0.*No programme information available/s);
+    assert.match(await page.locator('.mobileGuideList .card').nth(1).innerText(),/Channel 1.*No programme information available/s);
+    assert.equal(await page.locator('.mobileGuideList .card').nth(2).locator('.mobileGuideProgramme').count(),2);
     await page.locator('#guideChannelSearch').fill('Channel 12');
     assert.equal(await page.locator('.mobileGuideList .card').count(),1);
     await page.locator('#guideChannelSearch').fill('');
@@ -199,7 +203,23 @@ const server = http.createServer(async (req, res) => {
     await page.evaluate(()=>closeProgramActions());
     await page.getByRole('button',{name:'Timeline',exact:true}).click();
     await page.waitForSelector('.timelineWrap');
-    console.log('PASS guide list, programme actions and timeline');
+    await page.waitForFunction(()=>document.querySelector('.guide353 .timelineRow:nth-child(3) .guide353Prog'));
+    assert.equal(await page.locator('.guide353 .timelineRow').count(),30);
+    assert.match(await page.locator('.guide353 .timelineRow').first().innerText(),/Channel 0.*No programme information available/s);
+    assert.ok(await page.locator('.guide353').evaluate(el=>getComputedStyle(el).maxHeight==='none'&&el.scrollHeight<=el.clientHeight+2),'Guide must not have a second vertical scroll');
+    await page.locator('#guideTimelineSearch').fill('Channel 12');
+    assert.equal(await page.locator('.guide353 .timelineRow').count(),1);
+    await page.locator('#guideTimelineSearch').fill('');
+    failEpg=true;
+    await page.evaluate(()=>guide(true));
+    assert.equal(await page.locator('.guide353 .timelineRow').count(),30);
+    assert.match(await page.locator('#guideEpgStatus').innerText(),/could not be refreshed/);
+    failEpg=false;
+    await page.evaluate(()=>guide(true));
+    assert.equal(await page.locator('#guideEpgStatus').isVisible(),false);
+    assert.ok(await page.locator('.guide353 .guide353Prog').count()>0);
+    guideFixture=false;
+    console.log('PASS guide lists channels missing EPG, normalises alternate IDs, avoids nested scroll and recovers from feed failure');
 
     await page.evaluate(()=>show('live'));
     for (const id of ['p2','p']) {
@@ -455,6 +475,10 @@ const server = http.createServer(async (req, res) => {
       }
       await devicePage.evaluate(()=>show('guide'));
       await devicePage.waitForSelector('.guideHeader');
+      if(await devicePage.locator('.guide353').count()){
+        assert.match(await devicePage.locator('.guide353 .timelineRow').first().innerText(),/Channel 0/);
+        assert.ok(await devicePage.locator('.guide353').evaluate(el=>getComputedStyle(el).maxHeight==='none'&&el.scrollHeight<=el.clientHeight+2),'No nested Guide vertical scroll on '+name);
+      }
       if(screenshotDir)await devicePage.screenshot({path:path.join(screenshotDir,name+'-guide.png')});
       await devicePage.evaluate(()=>openPersonalIptvEditor('p',{id:'p',name:'Test source',type:'xtream'}));
       await devicePage.locator('[data-source-tab=live]').click();

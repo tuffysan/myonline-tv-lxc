@@ -345,6 +345,60 @@ internal static class Program
         }finally{Stop(p);try{Directory.Delete(data,true);}catch{}}
     }
 
+    static async Task EpgFeedBlackBox(HttpClient client)
+    {
+        var portProbe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        portProbe.Start();
+        var port = ((IPEndPoint)portProbe.LocalEndpoint).Port;
+        portProbe.Stop();
+        var url = $"http://127.0.0.1:{port}/";
+        using var listener = new HttpListener();
+        listener.Prefixes.Add(url);
+        listener.Start();
+        var now = DateTimeOffset.UtcNow;
+        var a = now.AddMinutes(-10).ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        var b = now.AddHours(1).ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        var xml = new StringBuilder("<tv><channel id=\"svt1.se\"><display-name>SVT 1</display-name></channel><channel id=\"feed.tv4\"><display-name>TV4</display-name></channel>");
+        // A large feed sorted before SVT must not starve SVT of programme data.
+        for(int j=0;j<30001;j++)
+            xml.Append($"<programme channel=\"a{j:D5}\" start=\"{a} +0000\" stop=\"{b} +0000\"><title>Fixture</title></programme>");
+        xml.Append($"<programme channel=\" svt1.se \" start=\"{a}Z\" stop=\"{b}Z\"><title>SVT schedule</title></programme>");
+        xml.Append($"<programme channel=\"feed.tv4\" start=\"{a}\" stop=\"{b}\"><title>TV4 schedule</title></programme>");
+        xml.Append($"<programme channel=\"svt1.se\" start=\"20261301000000 +0000\" stop=\"{b} +0000\"><title>Invalid date</title></programme></tv>");
+        var xmlBytes = Encoding.UTF8.GetBytes(xml.ToString());
+        var playlistBytes = Encoding.UTF8.GetBytes($"#EXTM3U\n#EXTINF:-1 tvg-id=\"svt1.se\" tvg-chno=\"1\",SVT 1\n{url}live1\n#EXTINF:-1 tvg-id=\"local.tv4\" tvg-chno=\"4\",TV4\n{url}live4\n");
+        int feedRequests=0;
+        var server=Task.Run(async ()=>{
+            try{
+                while(listener.IsListening){
+                    var ctx=await listener.GetContextAsync();
+                    var feed=ctx.Request.Url?.AbsolutePath=="/epg";
+                    if(feed)Interlocked.Increment(ref feedRequests);
+                    var bytes=feed?xmlBytes:playlistBytes;
+                    ctx.Response.ContentType=feed?"application/xml":"text/plain";
+                    ctx.Response.ContentLength64=bytes.Length;
+                    await ctx.Response.OutputStream.WriteAsync(bytes);
+                    ctx.Response.Close();
+                }
+            }catch(HttpListenerException){} catch(ObjectDisposedException){}
+        });
+        try{
+            var provider=await Call(client,HttpMethod.Post,"/api/providers",new{name="XMLTV fixture",type="m3u",playlistUrl=url+"playlist",epgUrl=url+"epg"});
+            var id=provider.GetProperty("id").GetString()!;
+            var channels=await Call(client,HttpMethod.Get,"/api/channels/"+id);
+            T.Assert(channels.GetArrayLength()==2,"EPG fixture channels loaded");
+            var route="/api/epg/"+id+"?hours=2";
+            var schedule=await Call(client,HttpMethod.Get,route);
+            T.Assert(schedule.EnumerateArray().Any(x=>x.GetProperty("channel").GetString()=="svt1.se"&&x.GetProperty("title").GetString()=="SVT schedule"),"large feed retains SVT and parses trimmed identifier/UTC date");
+            T.Assert(schedule.EnumerateArray().Any(x=>x.GetProperty("channel").GetString()=="local.tv4"&&x.GetProperty("title").GetString()=="TV4 schedule"),"unique XMLTV display name maps missing channel identifier");
+            T.Assert(!schedule.EnumerateArray().Any(x=>x.GetProperty("title").GetString()=="Invalid date"),"bad XMLTV date skipped without losing entire feed");
+            await Call(client,HttpMethod.Get,route);
+            T.Assert(Volatile.Read(ref feedRequests)==1,"repeat guide window reuses EPG feed");
+            await Call(client,HttpMethod.Delete,"/api/providers/"+id,expected:HttpStatusCode.NoContent);
+            T.Pass("EPG large feed, malformed XMLTV date, channel mapping and caching");
+        }finally{listener.Stop();await server;}
+    }
+
     static async Task SecurityIsolationBlackBox(string root){
         // Core two-account black-box isolation test against real Kestrel.
         var data=Path.Combine(Path.GetTempPath(),"myonline-isolation-net-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(data);Process? p=null;const string pw="Isolation-test-9847!";
@@ -364,6 +418,7 @@ internal static class Program
             var ap=(await Call(a,HttpMethod.Get,"/api/providers"))[0].GetProperty("id").GetString()!;
             var bp=(await Call(b,HttpMethod.Get,"/api/providers"))[0].GetProperty("id").GetString()!;
             foreach(var x in new[]{(a,bp),(b,ap),(admin,ap)}) foreach(var path in new[]{"/api/providers/"+x.Item2+"/edit","/api/channels/"+x.Item2,"/api/epg/"+x.Item2,"/api/vod/"+x.Item2+"/categories","/api/channel-preferences/"+x.Item2}) await Call(x.Item1,HttpMethod.Get,path,expected:HttpStatusCode.NotFound);
+            await EpgFeedBlackBox(a);
             var edit=(await Call(a,HttpMethod.Get,$"/api/providers/{ap}/edit")).GetRawText();T.Assert(!edit.Contains("private-alice"),"provider credential redaction");
             await Call(b,HttpMethod.Post,$"/api/catalogue-preferences/{ap}/bulk",new{kind="vod"},expected:HttpStatusCode.Forbidden);
             var catRoute=$"/api/catalogue-preferences/{ap}/bulk";

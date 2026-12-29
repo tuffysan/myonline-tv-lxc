@@ -757,7 +757,7 @@ function rememberLiveChannel(c){
 function liveProgramFor(c){
   if(!Array.isArray(epg)||!epg.length)return {now:null,next:null};
   const now=Date.now();
-  const rows=epg.filter(p=>p.channel===c.id||p.channel===c.epgId).sort((a,b)=>new Date(a.start)-new Date(b.start));
+  const rows=programmesForChannel(c);
   const current=rows.find(p=>new Date(p.start).getTime()<=now&&new Date(p.stop).getTime()>now)||null;
   const next=rows.find(p=>new Date(p.start).getTime()>now)||null;
   return {now:current,next};
@@ -2145,25 +2145,55 @@ function guideStart(kind){
   else d.setMinutes(d.getMinutes()-30);
   return d;
 }
-async function guide(){
-  if(!await ensureProvider()){content.innerHTML=noProvider();return}
-  content.innerHTML='<div class=card>Loading EPG…</div>';
-  try{
-    const id=currentProvider,scope=privateScope(),windowName=guideWindow,start=guideStart(windowName),hours=windowName==='tomorrow'?24:windowName==='tonight'?10:7;
-    const [rows,programmes]=await Promise.all([perfCachedApi('channels:'+id,'/api/channels/'+id,30000,{timeoutMs:12000,attempts:1}),perfCachedApi('epg:'+id+':'+windowName,'/api/epg/'+id+'?hours='+hours+'&start='+encodeURIComponent(start.toISOString()),60000,{timeoutMs:12000,attempts:1})]);
-    const prefs=await api('/api/channel-preferences/'+encodeURIComponent(id));
-    if(currentView!=='guide'||id!==currentProvider||scope!==privateScope()||windowName!==guideWindow)return;
-    channelPrefs={hiddenGroups:prefs.hiddenGroups||[],hiddenChannels:prefs.hiddenChannels||[],aliases:prefs.aliases||{}};
-    channels=rows;epg=programmes;liveChannelsProvider=id;liveChannelsScope=scope;renderGuide(start,hours);
-  }catch(e){content.innerHTML=errorCard(e)}
+let guideLoadGeneration=0,guideEpgState='loading',guidePaintProgrammes=null;
+let epgIndexSource=null,epgIndex=new Map();
+function epgChannelId(id){return String(id??'').trim().toLowerCase()}
+function programmeIndex(){
+  if(epgIndexSource===epg)return epgIndex;
+  epgIndexSource=epg;epgIndex=new Map();
+  for(const p of epg||[]){const id=epgChannelId(p.channel);if(!id)continue;if(!epgIndex.has(id))epgIndex.set(id,[]);epgIndex.get(id).push(p)}
+  return epgIndex;
 }
-function renderGuide(start,hours){
-  const end=new Date(start.getTime()+hours*3600000),span=end-start;
-  const by=new Map();epg.forEach(x=>{if(!by.has(x.channel))by.set(x.channel,[]);by.get(x.channel).push(x)});
-  const rows=channels.filter(c=>!isChannelHidden(c)&&by.has(c.id)).slice(0,180);
-  const ticks=[];for(let d=new Date(start);d<end;d=new Date(d.getTime()+3600000))ticks.push(d);
-  content.innerHTML=`<div class="guideHeader"><div><span class=kicker>TV GUIDE</span><h2>Programme guide</h2></div><div class=toolbar>${providerSelect()}<button class="btn ${guideWindow==='now'?'activeBtn':''}" onclick="guideWindow='now';guide()">Now</button><button class="btn ${guideWindow==='tonight'?'activeBtn':''}" onclick="guideWindow='tonight';guide()">Tonight</button><button class="btn ${guideWindow==='tomorrow'?'activeBtn':''}" onclick="guideWindow='tomorrow';guide()">Tomorrow</button><button class=btn id=guideNow>◎ Now</button><button class=btn id=refreshGuide>↻ Refresh</button></div></div><div id=playerWrap></div><div class="timelineWrap premiumGuide"><div class=timelineHead><div class=channelHead>Channel</div><div class=timeAxis style="grid-template-columns:repeat(${ticks.length},1fr)">${ticks.map(x=>`<span>${x.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span>`).join('')}</div></div><div class=timeline>${rows.map(c=>timelineRowV319(c,by.get(c.id)||[],start,end,span)).join('')}</div></div>`;
-  $('#provider').onchange=async e=>{currentProvider=e.target.value;await guide()};$('#refreshGuide').onclick=guide;$('#guideNow').onclick=scrollGuideToNow;setTimeout(()=>{if(guideWindow==='now')scrollGuideToNow()},80);
+function programmesForChannel(c){
+  const index=programmeIndex(),ids=new Set([epgChannelId(c.id),epgChannelId(c.epgId)].filter(Boolean));
+  const rows=new Map();
+  for(const id of ids)for(const p of index.get(id)||[]){const key=JSON.stringify([p.start,p.stop,p.title]);if(!rows.has(key))rows.set(key,p)}
+  return [...rows.values()].sort((a,b)=>new Date(a.start)-new Date(b.start));
+}
+function guideChannels(){
+  return channels.filter(c=>!isChannelHidden(c)).map((c,i)=>({c,i,n:String(c.number??'').trim()}))
+    .sort((a,b)=>(a.n&&b.n?a.n.localeCompare(b.n,undefined,{numeric:true}):a.n?-1:b.n?1:0)||a.i-b.i).map(x=>x.c);
+}
+function guideEmptyProgramme(){
+  return guideEpgState==='loading'?'Loading programme information…':guideEpgState==='error'?'Programme information unavailable.':'No programme information available.';
+}
+function updateGuideEpgStatus(){
+  const el=$('#guideEpgStatus');if(!el)return;
+  el.textContent=guideEpgState==='loading'?'Loading programme information…':guideEpgState==='error'?'Programme guide could not be refreshed. Channels can still be played. Try Refresh.':guideEpgState==='empty'?'No programme information from this source for the selected time. Channels can still be played.':'';
+  el.hidden=!el.textContent;
+}
+async function guide(forceRefresh=false){
+  const generation=++guideLoadGeneration;
+  if(!await ensureProvider()){if(currentView==='guide'&&generation===guideLoadGeneration)content.innerHTML=noProvider();return}
+  if(currentView!=='guide'||generation!==guideLoadGeneration)return;
+  const id=currentProvider,scope=privateScope(),windowName=guideWindow,start=guideStart(windowName),hours=windowName==='tomorrow'?24:windowName==='tonight'?10:7;
+  const valid=()=>generation===guideLoadGeneration&&currentView==='guide'&&id===currentProvider&&scope===privateScope()&&windowName===guideWindow;
+  if($('#playerWrap video'))destroyPlayer();
+  content.innerHTML='<div class="card" role="status">Loading channels…</div>';
+  try{
+    const [rows,prefs]=await Promise.all([perfCachedApi('channels:'+id,'/api/channels/'+id,30000,{timeoutMs:12000,attempts:1}),api('/api/channel-preferences/'+encodeURIComponent(id))]);
+    if(!valid())return;
+    channelPrefs={hiddenGroups:prefs.hiddenGroups||[],hiddenChannels:prefs.hiddenChannels||[],aliases:prefs.aliases||{}};
+    channels=rows;epg=[];guideEpgState='loading';liveChannelsProvider=id;liveChannelsScope=scope;
+    renderGuide(start,hours);
+    try{
+      const url='/api/epg/'+encodeURIComponent(id)+'?hours='+hours+'&start='+encodeURIComponent(start.toISOString())+(forceRefresh===true?'&refresh=true':'');
+      const programmes=await api(url,{timeoutMs:60000,attempts:1});
+      if(!valid())return;
+      epg=Array.isArray(programmes)?programmes:[];guideEpgState=epg.length?'ready':'empty';
+    }catch(e){if(!valid())return;epg=[];guideEpgState='error'}
+    if(valid()){updateGuideEpgStatus();guidePaintProgrammes?.()}
+  }catch(e){if(valid())content.innerHTML=errorCard(e)}
 }
 function timelineRowV319(c,progs,start,end,span){
   const nowPct=(Date.now()-start.getTime())/span*100;
@@ -4686,10 +4716,7 @@ async function prefetchViewData(view){
     if(view==='live'){
       await perfCachedApi('channels:'+currentProvider,'/api/channels/'+currentProvider,30000,{timeoutMs:12000,attempts:1});
     }else if(view==='guide'){
-      await Promise.all([
-        perfCachedApi('channels:'+currentProvider,'/api/channels/'+currentProvider,30000,{timeoutMs:12000,attempts:1}),
-        perfCachedApi('epg:'+currentProvider,'/api/epg/'+currentProvider+'?hours=7',60000,{timeoutMs:12000,attempts:1})
-      ]);
+      await perfCachedApi('channels:'+currentProvider,'/api/channels/'+currentProvider,30000,{timeoutMs:12000,attempts:1});
     }else if(view==='library'){
       await Promise.all([
         perfCachedApi('unified:movies','/api/unified/movies',120000,{timeoutMs:20000,attempts:1}),
@@ -5330,11 +5357,19 @@ setInterval(checkGuideReminders,30000);
 // Override the legacy guide with the v35.3 ten-foot timeline.
 function renderGuide(start,hours){
   const end=new Date(start.getTime()+hours*3600000),span=end-start;
-  const by=new Map();epg.forEach(x=>{if(!by.has(x.channel))by.set(x.channel,[]);by.get(x.channel).push(x)});
-  const rows=channels.filter(c=>!isChannelHidden(c)&&by.has(c.id)).slice(0,220);
+  const eligible=guideChannels();let limit=80;
   const ticks=[];for(let d=new Date(start);d<end;d=new Date(d.getTime()+1800000))ticks.push(d);
-  content.innerHTML=`<div class="guideHeader guide353Header"><div><span class=kicker>TV GUIDE</span><h1>Programme guide</h1><p>Browse the timeline, play live, record or set a reminder.</p></div><div class="toolbar guide353Toolbar">${providerSelect()}<button class="btn ${guideWindow==='now'?'activeBtn':''}" onclick="guideWindow='now';guide()">Now</button><button class="btn ${guideWindow==='tonight'?'activeBtn':''}" onclick="guideWindow='tonight';guide()">Tonight</button><button class="btn ${guideWindow==='tomorrow'?'activeBtn':''}" onclick="guideWindow='tomorrow';guide()">Tomorrow</button><button class=btn id=guideNow>◎ Jump to now</button><button class=btn id=refreshGuide>↻ Refresh</button></div></div><div id=playerWrap></div><div class="timelineWrap premiumGuide guide353"><div class=timelineHead><div class=channelHead>Channel</div><div class=timeAxis style="grid-template-columns:repeat(${ticks.length},minmax(90px,1fr))">${ticks.map(x=>`<span>${x.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span>`).join('')}</div></div><div class=timeline>${rows.map(c=>timelineRowV353(c,by.get(c.id)||[],start,end,span)).join('')}</div></div><div class=guide353Help>Remote: ↑ ↓ channels · ← → programmes · Enter details · N/Home jumps to Now</div>`;
-  $('#provider').onchange=async e=>{currentProvider=e.target.value;await guide()};$('#refreshGuide').onclick=guide;$('#guideNow').onclick=scrollGuideToNow;setTimeout(()=>{if(guideWindow==='now')scrollGuideToNow();document.querySelector('.guide353 .currentProgram')?.focus()},100);
+  content.innerHTML=`<div class="guideHeader guide353Header"><div><span class=kicker>TV GUIDE</span><h1>Programme guide</h1><p>Browse the timeline, play live, record or set a reminder.</p></div><div class="toolbar guide353Toolbar">${providerSelect()}<button class="btn ${guideWindow==='now'?'activeBtn':''}" onclick="guideWindow='now';guide()">Now</button><button class="btn ${guideWindow==='tonight'?'activeBtn':''}" onclick="guideWindow='tonight';guide()">Tonight</button><button class="btn ${guideWindow==='tomorrow'?'activeBtn':''}" onclick="guideWindow='tomorrow';guide()">Tomorrow</button><button class=btn id=guideNow>◎ Jump to now</button><button class=btn id=refreshGuide>↻ Refresh</button></div></div><div id=playerWrap></div><p id=guideEpgStatus role=status class="guideEpgStatus" hidden></p><div id=guideTimelineTools class=guideTimelineTools><label for=guideTimelineSearch>Find a channel</label><input id=guideTimelineSearch type=search placeholder="Search channels"><span id=guideTimelineCount class=muted role=status></span></div><div class="timelineWrap premiumGuide guide353"><div class=timelineHead><div class=channelHead>Channel</div><div class=timeAxis style="grid-template-columns:repeat(${ticks.length},minmax(90px,1fr))">${ticks.map(x=>`<span>${x.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span>`).join('')}</div></div><div class=timeline></div></div><button id=guideTimelineMore class="btn guideLoadMore">Show more channels</button><div class=guide353Help>Remote: ↑ ↓ channels · ← → programmes · Enter details · N/Home jumps to Now</div>`;
+  const search=$('#guideTimelineSearch'),timeline=$('.guide353 .timeline'),more=$('#guideTimelineMore'),count=$('#guideTimelineCount');
+  function paint(){
+    if(!timeline.isConnected)return;
+    const q=search.value.trim().toLowerCase(),matching=eligible.filter(c=>!q||channelName(c).toLowerCase().includes(q)||String(c.number??'')===q);
+    timeline.innerHTML=matching.slice(0,limit).map(c=>timelineRowV353(c,programmesForChannel(c),start,end,span)).join('')||'<p class="guideEmptyRow">No matching channels.</p>';
+    count.textContent=`${Math.min(limit,matching.length)} of ${matching.length} channels`;more.hidden=limit>=matching.length;
+  }
+  guidePaintProgrammes=paint;search.oninput=()=>{limit=80;paint()};more.onclick=()=>{limit+=80;paint()};
+  $('#provider').onchange=async e=>{currentProvider=e.target.value;await guide()};$('#refreshGuide').onclick=()=>guide(true);$('#guideNow').onclick=scrollGuideToNow;
+  updateGuideEpgStatus();paint();if(guideWindow==='now')setTimeout(()=>{if(timeline.isConnected)scrollGuideToNow()},80);
 }
 function timelineRowV353(c,progs,start,end,span){
   const nowPct=(Date.now()-start.getTime())/span*100;
@@ -5345,7 +5380,7 @@ function timelineRowV353(c,progs,start,end,span){
     const payload=encodeURIComponent(JSON.stringify(pr));
     return `<button class="prog guide353Prog ${isNow?'currentProgram':''}" style="left:${left}%;width:${width}%" onclick='showGuideProgramActions(${JSON.stringify(c.key)},${JSON.stringify(channelName(c))},decodeURIComponent("${payload}"))' title="${escAttr(pr.title)}"><b>${esc(pr.title)}</b><small>${new Date(pr.start).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}–${new Date(pr.stop).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</small></button>`;
   }).join('');
-  return `<div class=timelineRow><button class=timelineChannel onclick='playLive(${JSON.stringify(c.key)},${JSON.stringify(channelName(c))})'>${c.logo?`<img src="${escAttr(c.logo)}">`:''}<span>${c.number?`<small>${esc(c.number)}</small>`:''}<b>${esc(channelName(c))}</b></span></button><div class=programLane>${line}${blocks}</div></div>`;
+  return `<div class=timelineRow><button class=timelineChannel onclick='playLive(${JSON.stringify(c.key)},${JSON.stringify(channelName(c))})'>${c.logo?`<img src="${escAttr(c.logo)}">`:''}<span>${c.number?`<small>${esc(c.number)}</small>`:''}<b>${esc(channelName(c))}</b></span></button><div class=programLane>${line}${blocks||`<span class="guideEmptyProgramme">${guideEmptyProgramme()}</span>`}</div></div>`;
 }
 function showGuideProgramActions(channelKey,channelName,programJson){
   closeProgramActions();let pr;try{pr=JSON.parse(programJson)}catch{return}
