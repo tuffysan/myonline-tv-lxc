@@ -41,10 +41,24 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug
-      - name: Verify APK exists
-        run: test -s app/build/outputs/apk/debug/app-debug.apk
+      - name: Run Android TV unit tests and build APK
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify APK version, package and signature
+        id: apk
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          TOOLS="$ANDROID_SDK_ROOT/build-tools/35.0.0"
+          "$TOOLS/apksigner" verify --print-certs "$APK"
+          BADGING="$("$TOOLS/aapt" dump badging "$APK")"
+          printf '%s\n' "$BADGING" | sed -n '1,8p'
+          grep -Fq "package: name='ink.nilsson.myonlinetv'" <<<"$BADGING"
+          VERSION=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          EXPECTED=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          test "$VERSION" = "$EXPECTED"
+          test -n "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Upload Google TV APK
         uses: actions/upload-artifact@v4
         with:
@@ -55,7 +69,10 @@ jobs:
 
       - name: Prepare direct-download APK
         if: github.event_name != 'pull_request'
-        run: cp app/build/outputs/apk/debug/app-debug.apk MyOnlineTV-GoogleTV.apk
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk MyOnlineTV-GoogleTV.apk
+          sha256sum MyOnlineTV-GoogleTV.apk > SHA256SUMS-APK.txt
+          sha256sum -c SHA256SUMS-APK.txt
       - name: Publish downloadable APK to GitHub Releases
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
@@ -63,10 +80,14 @@ jobs:
           tag_name: google-tv-latest
           name: MyOnline TV – Google TV APK (latest)
           body: |
+            Native Android TV APK v${{ steps.apk.outputs.version }} (source commit `${{ github.sha }}`).
             Direct APK download for Android TV / Google TV. This is a debug-signed test build, not a Google Play release.
+            See clients/android-tv/README.md for changes and verification details.
             Install using Downloader or another APK installer on your TV.
           prerelease: true
           make_latest: false
-          files: clients/android-tv/MyOnlineTV-GoogleTV.apk
+          files: |
+            clients/android-tv/MyOnlineTV-GoogleTV.apk
+            clients/android-tv/SHA256SUMS-APK.txt
           fail_on_unmatched_files: true
           overwrite_files: true

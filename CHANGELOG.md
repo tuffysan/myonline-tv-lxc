@@ -1,3 +1,9 @@
+## Android TV APK v20.2.0 — Native TV guide and playback
+
+- Channel-based EPG, source and group/category selection, search, server visibility/aliases, progressive EPG loading and error recovery.
+- Authenticated Media3 playback with adaptive device buffer policy, live channel switching, stop/retry, VOD seek controls and session cleanup.
+- Android-specific tests and APK verification in the existing publication workflow. Independent of web server version.
+
 ## v41.3.4 — EPG guide reliability
 
 - Keep all visible Live TV channels in channel order, including channels without matching programme data; add searchable, incremental timeline rows and preserve the mobile programme list.

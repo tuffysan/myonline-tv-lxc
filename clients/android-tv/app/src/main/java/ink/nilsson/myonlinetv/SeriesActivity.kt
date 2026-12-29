@@ -14,7 +14,7 @@ class SeriesActivity:AppCompatActivity() {
     private var loaded = false
     private lateinit var b:ActivityBrowseBinding
     private val api=MyOnlineApi()
-    private val adapter=TvItemAdapter(mutableListOf()) { play(it) }
+    private val adapter=TvItemAdapter { play(it) }
     private lateinit var server:String
     private lateinit var providerId:String
 
@@ -89,6 +89,7 @@ class SeriesActivity:AppCompatActivity() {
                 runOnUiThread {
                     startActivity(Intent(this,PlayerActivity::class.java)
                         .putExtra("title",item.title)
+                        .putExtra("server",server)
                         .putExtra("url",api.proxyUrl(server,token)))
                 }
             } catch(e:Exception) { runOnUiThread{b.status.text="Playback error: ${e.message}"} }
